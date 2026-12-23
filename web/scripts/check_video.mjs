@@ -3,7 +3,7 @@
 import { execFileSync } from 'node:child_process'
 
 const log = execFileSync('ffmpeg', ['-v', 'error', '-i', process.argv[2], '-vf', 'scale=320:-1,tblend=all_mode=difference,signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-', '-f', 'null', '-'], { maxBuffer: 1e8 }).toString()
-const v = [...log.matchAll(/YAVG=([\d.]+)/g)].map((m) => Number(m[1]))
+const v = [...log.matchAll(/YAVG=([\d.eE+-]+)/g)].map((m) => Number(m[1]))
 if (v.length < 100) throw new Error(`only ${v.length} frames read`)
 let bad = 0
 for (let k = 3; k < v.length - 3; k++) {
