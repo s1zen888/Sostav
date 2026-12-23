@@ -10,3 +10,6 @@ test-results/
 playwright-report/
 .omc/
 reports/shot/*.mp4
+
+# Working notes, kept on this computer only
+/журнал.md
