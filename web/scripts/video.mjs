@@ -5,7 +5,7 @@ import { chromium } from '@playwright/test'
 const [out, seconds = '12', size = '1920x1080'] = process.argv.slice(2)
 const [width, height] = size.split('x').map(Number)
 const total = Number(seconds) * 60
-const film = spawn('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'image2pipe', '-framerate', '60', '-c:v', 'mjpeg', '-i', '-', '-c:v', 'libx264', '-crf', '17', '-preset', 'fast', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', out], { stdio: ['pipe', 'inherit', 'inherit'] })
+const film = spawn('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'image2pipe', '-framerate', '60', '-c:v', 'mjpeg', '-i', '-', '-c:v', 'libx264', '-crf', '21', '-preset', 'fast', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', out], { stdio: ['pipe', 'inherit', 'inherit'] })
 const browser = await chromium.launch({ channel: 'msedge', args: ['--enable-unsafe-webgpu', '--enable-gpu', '--use-angle=d3d11', '--ignore-gpu-blocklist'] })
 const page = await browser.newPage({ viewport: { width, height } })
 page.on('pageerror', (e) => { console.log('pageerror', e.stack?.slice(0, 900)); process.exit(1) })

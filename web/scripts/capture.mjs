@@ -14,7 +14,7 @@ page.on('pageerror', (e) => {
   console.log('pageerror', e.stack?.slice(0, 900))
   process.exit(1)
 })
-await page.goto(`http://127.0.0.1:5190/?hold=1&u=0${flag('gl') ? `&gl=${flag('gl')}` : ''}`)
+await page.goto(`http://127.0.0.1:5190/?hold=1&u=0${flag('gl') ? `&gl=${flag('gl')}` : ''}${flag('q') ? `&q=${flag('q')}` : ''}`)
 await page.waitForSelector('html[data-ready]', { timeout: 25000 })
 await page.waitForTimeout(1000)
 console.log('backend', await page.locator('html').getAttribute('data-backend'))

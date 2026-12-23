@@ -77,7 +77,7 @@ def build(detail: int) -> Model:
         if detail == 1:
             m.add(lathe([(inner, z), (0.0, z)], seg), WORN, at)
             continue
-        lid = [(inner, z), (0.345, z), (0.337, z - 0.007), (0.329, z), (0.225, z), (0.218, z + 0.005), (0.0, z + 0.005)]
+        lid = [(inner, z), (0.345, z), (0.337, z - 0.007), (0.329, z), (0.225, z), (0.218, z + 0.005), (0.196, z + 0.005), (0.15, z + 0.005), (0.0, z + 0.005)]
         m.add(lathe(lid, seg), PAINT, at)
         for r, x, y in ((0.058, 0.255, 0.0), (0.034, -0.262, 0.0)):  # two-inch and three-quarter-inch bungs
             seat = at @ Matrix.Translation((x, y, z - 0.002))

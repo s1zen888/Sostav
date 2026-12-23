@@ -175,12 +175,14 @@ export class Shot {
     const late = Math.min(1, Math.max(0, (u - 0.5) / 0.35))
     const size = Math.min(118, Math.max(7, s.focus * 0.62))
     const centre = s.target
-    const dir = new Vector3(-0.75, 0.78, 0.42).lerp(new Vector3(-0.62, 0.8, -0.42), late).normalize()
+    const dir = new Vector3(-0.75, 0.78, 0.42).lerp(new Vector3(-0.86, 0.46, -0.34), late).normalize()
     const { sun } = stage
     sun.castShadow = this.look.shadow > 0 && (this.look.planetShadow || u < 0.62)
     sun.target.position.copy(centre)
     sun.position.copy(centre).addScaledVector(dir, 260)
     sun.target.updateMatrixWorld()
+    stage.scene.environmentIntensity = 0.85 - 0.3 * late
+    sun.intensity = 2.7 + 0.9 * late
     const cam = sun.shadow.camera
     cam.left = cam.bottom = -size
     cam.right = cam.top = size
