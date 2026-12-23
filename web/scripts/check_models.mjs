@@ -29,8 +29,7 @@ for (const file of files) {
     if (tris > limit) bad(`${name} has ${tris} triangles, limit ${limit}`)
     for (const p of prims) {
       if (!p.getAttribute('NORMAL')) bad(`${name} has no normals`)
-      if (name !== 'lod2' && !p.getAttribute('TEXCOORD_0')) bad(`${name} has no UV`)
-      if (name === 'lod2' && !p.getAttribute('COLOR_0')) bad('lod2 has no baked vertex colour')
+      for (const need of ['COLOR_0', '_SURF', '_MASK']) if (!p.getAttribute(need)) bad(`${name} has no ${need}`)
     }
     const { min, max } = getBounds(node)
     const reach = Math.max(-min[0], max[0], -min[2], max[2])

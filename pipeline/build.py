@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 
 from pipeline.composition import SELLS, composition, country_index, years
-from pipeline.geo import HAS_DATA, NO_DATA, RAW, Slots, land_cells, records, shape, slots, write_cells
+from pipeline.geo import HAS_DATA, NO_DATA, RAW, Slots, hexagons, land_cells, records, shape, slots, write_cells
 from pipeline.groups import GROUPS
 from pipeline.ingest import countries
 
@@ -72,6 +72,7 @@ def build(
             c if c.iso3 is None else c._replace(status=everyone[index[c.iso3]]["status"]) for c in land_cells(res)
         ]
         write_cells(out / f"cells-{res}.bin", cells, index)
+        hexagons(cells, res).tofile(out / f"hex-{res}.bin")
     comp.astype("<f4").tofile(out / "comp.bin")
     meta = {
         "source": "CEPII BACI HS92, version 202601", "years": years(flows), "traders": len(traders),

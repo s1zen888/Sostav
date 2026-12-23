@@ -264,3 +264,20 @@ def slots(geom: BaseGeometry, n: int = 1000) -> Slots:
     half = float(np.ptp(pts, axis=0).max() / 2)
     here = _unproject(mid_xy[None], centre)[0]
     return Slots((pts - mid_xy) / half, ll, lo / half, half, (float(here[0]), float(here[1])))
+
+
+HEX_KM = {3: 100.0, 4: 40.0}  # circumradius that a size byte of 255 stands for
+
+
+def hexagons(cells: Sequence[Cell], res: int) -> np.ndarray:
+    """[n, 2] bytes: direction of the first corner (0..256 = 0..60 degrees, counter-clockwise from east), circumradius."""
+    out = np.zeros((len(cells), 2), np.uint8)
+    for n, c in enumerate(cells):
+        cos = math.cos(math.radians(c.lat))
+        corners = np.array(h3.cell_to_boundary(h3.latlng_to_cell(c.lat, c.lon, res)))
+        east = ((corners[:, 1] - c.lon + 180) % 360 - 180) * cos
+        z = np.radians(east + 1j * (corners[:, 0] - c.lat)) * 6371
+        # Averaged over the corners as a sixth harmonic, so that no single corner decides.
+        turn = np.angle(np.sum((z / np.abs(z)) ** 6)) / (2 * math.pi) % 1
+        out[n] = int(turn * 256) % 256, min(255, round(float(np.abs(z).mean()) / HEX_KM[res] * 255))
+    return out

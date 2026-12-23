@@ -1,3 +1,4 @@
+import math
 import numpy as np
 import pytest
 
@@ -78,3 +79,21 @@ def test_round_trip(tmp_path):
     assert (tmp_path / "c.bin").stat().st_size == 18
     assert [(c, s) for _, _, c, s in got] == [(7, 0), (300, 1), (NO_COUNTRY, 2)]
     assert max(abs(g[0] - c.lat) + abs(g[1] - c.lon) for g, c in zip(got, src)) < 0.01
+
+
+def test_hexagons_close_ranks():
+    """A corner predicted from one cell's turn and size lands on a corner of the real cell."""
+    import h3
+
+    from pipeline.geo import HEX_KM, hexagons
+
+    cells = land_cells(3)[::400]
+    for c, (turn, size) in zip(cells, hexagons(cells, 3)):
+        id_ = h3.latlng_to_cell(c.lat, c.lon, 3)
+        if h3.is_pentagon(id_):
+            continue
+        a, d = math.radians(turn / 256 * 60), size / 255 * HEX_KM[3] / 6371
+        lat = c.lat + math.degrees(d * math.sin(a))
+        lon = c.lon + math.degrees(d * math.cos(a)) / math.cos(math.radians(c.lat))
+        off = min(h3.great_circle_distance((lat, lon), v, unit="km") for v in h3.cell_to_boundary(id_))
+        assert off < 0.16 * HEX_KM[3], (c, off)
