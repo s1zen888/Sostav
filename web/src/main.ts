@@ -27,10 +27,15 @@ function writeStory(shot: Shot): (u: number) => void {
     <p class="caption">${line(`${country.ru} продаёт миру`, `одну нефть. Почти: ${count} из 1000.`)}
       <small class="line"><span>Одна сота — тысячная часть экспорта, ${year} год</span></small></p>
     <h1 class="title">${line('Из чего', 'сделаны', 'страны')}</h1>
+    <p class="sources">Данные: <a href="https://www.cepii.fr/CEPII/en/bdd_modele/bdd_modele_item.asp?id=37">CEPII, BACI</a>, редакция HS92, ${year} год (<a href="https://github.com/etalab/licence-ouverte/blob/master/open-licence.md">Etalab 2.0</a>). Население: ООН, <a href="https://population.un.org/wpp/">World Population Prospects 2024</a> (<a href="https://creativecommons.org/licenses/by/3.0/igo/">CC BY 3.0 IGO</a>). Границы: Natural Earth.</p>
   </div>`
   const caption = [...story.querySelectorAll<HTMLElement>('.caption .line > span')]
   const title = [...story.querySelectorAll<HTMLElement>('.title .line > span')]
+  const sources = story.querySelector<HTMLElement>('.sources')!
   return (u) => {
+    const shown = part(u, 0.93, 0.99)
+    sources.style.opacity = String(shown)
+    sources.inert = shown < 1
     caption.forEach((el, k) => {
       el.style.setProperty('--in', String(part(u, 0.4 + k * 0.012, 0.46 + k * 0.012)))
       el.style.setProperty('--out', String(part(u, 0.53 + k * 0.01, 0.58 + k * 0.01)))

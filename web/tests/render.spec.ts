@@ -100,3 +100,18 @@ test('a browser that caps the page at 30 frames does not lose quality', async ({
   })
   expect(await width()).toBe(before)
 })
+
+test('the last scene names the data sources, and only the last one', async ({ page }) => {
+  await page.goto('/?u=1')
+  await ready(page)
+  const sources = page.locator('.sources')
+  await expect(sources).toContainText('BACI')
+  await expect(sources).toContainText('HS92')
+  await expect(sources).toContainText('World Population Prospects 2024')
+  await expect(sources).toHaveCSS('opacity', '1')
+  await expect(sources).toBeInViewport({ ratio: 1 })
+  await expect(sources.getByRole('link')).toHaveCount(4)
+  await page.goto('/?u=0.5')
+  await ready(page)
+  await expect(sources).toHaveCSS('opacity', '0')
+})
