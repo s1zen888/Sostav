@@ -1,41 +1,49 @@
 import {
-  BackSide, BoxGeometry, Color, DirectionalLight, Mesh, MeshBasicMaterial, PCFShadowMap, PMREMGenerator, Scene,
+  BackSide, Color, DirectionalLight, Mesh, MeshBasicNodeMaterial, PCFShadowMap, PMREMGenerator, Scene, SphereGeometry, Vector3,
   type Texture, type WebGPURenderer,
 } from 'three/webgpu'
+import { mix, normalize, positionLocal, smoothstep, step, vec3 } from 'three/tsl'
 
 export const WATER = new Color('#0e5a5e')
 
-/** Soft boxes of a photo studio: reflections come from here, so nothing has to be downloaded. */
+/**
+ * A photo studio painted on a dome: reflections come from here, so nothing has to be downloaded.
+ * Walls are neutral, otherwise gold and copper would turn green from the water.
+ */
 function studioLight(renderer: WebGPURenderer): Texture {
   const room = new Scene()
-  const box = new BoxGeometry()
-  const add = (colour: string, power: number, size: [number, number, number], at: [number, number, number]) => {
-    const m = new Mesh(box, new MeshBasicMaterial({ color: new Color(colour).multiplyScalar(power) }))
-    m.scale.set(...size)
-    m.position.set(...at)
-    m.lookAt(0, 0, 0)
-    room.add(m)
+  const d = normalize(positionLocal)
+  /** Soft-edged lamp: direction, half-width across and along, softness of the edge. */
+  const lamp = (x: number, y: number, z: number, wide: number, tall: number, edge: number) => {
+    const at = new Vector3(x, y, z).normalize()
+    const right = new Vector3(0, 1, 0).cross(at).normalize()
+    const up = at.clone().cross(right)
+    const a = d.dot(vec3(right.x, right.y, right.z)).abs()
+    const b = d.dot(vec3(up.x, up.y, up.z)).abs()
+    const front = step(0, d.dot(vec3(at.x, at.y, at.z)))
+    return smoothstep(wide + edge, wide, a).mul(smoothstep(tall + edge, tall, b)).mul(front)
   }
-  const walls = new Mesh(box, new MeshBasicMaterial({ color: WATER.clone().multiplyScalar(0.55), side: BackSide }))
-  walls.scale.setScalar(40)
-  room.add(walls)
-  add('#fff4e2', 9, [12, 9, 0.2], [-8, 14, 7]) // key, warm
-  add('#dff3ff', 3.2, [16, 5, 0.2], [14, 7, -6]) // long cool rim
-  add('#ffffff', 1.6, [5, 14, 0.2], [-15, 2, -8]) // tall strip for metal edges
+  const walls = mix(vec3(0.05, 0.062, 0.064), vec3(0.3, 0.31, 0.31), smoothstep(-0.35, 0.9, d.y))
+  const glow = walls
+    .add(vec3(1, 0.93, 0.82).mul(lamp(-0.62, 0.7, 0.5, 0.34, 0.24, 0.1).mul(7)))
+    // a wall of tall windows in the north: this is what the oil mirrors
+    .add(vec3(0.86, 0.95, 1).mul(lamp(0.12, 0.74, -0.68, 0.72, 0.2, 0.2).mul(smoothstep(0.5, 0.68, d.x.mul(16).sin().abs())).mul(4.2)))
+    .add(vec3(1, 1, 1).mul(lamp(0.95, 0.25, 0.1, 0.1, 0.42, 0.08).mul(2.2)))
+    .add(vec3(1, 0.97, 0.92).mul(lamp(-0.95, 0.12, -0.35, 0.07, 0.5, 0.06).mul(2)))
+  const m = new MeshBasicNodeMaterial({ side: BackSide })
+  m.colorNode = glow
+  room.add(new Mesh(new SphereGeometry(20, 64, 32), m))
   const pmrem = new PMREMGenerator(renderer)
-  const texture = pmrem.fromScene(room, 0.02).texture
+  const texture = pmrem.fromScene(room, 0, 0.1, 100).texture
   pmrem.dispose()
-  box.dispose()
   return texture
 }
-
-export type Quality = 0 | 1 | 2
 
 export interface Stage {
   scene: Scene
   sun: DirectionalLight
-  /** 2 = soft shadows, 1 = smaller shadow map, 0 = no shadows */
-  setQuality(q: Quality): void
+  /** side of the shadow map, 0 = no shadows */
+  setShadow(size: number): void
 }
 
 export function createStage(renderer: WebGPURenderer): Stage {
@@ -46,7 +54,7 @@ export function createStage(renderer: WebGPURenderer): Stage {
 
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = PCFShadowMap
-  const sun = new DirectionalLight('#fff1dc', 3.4)
+  const sun = new DirectionalLight('#fff1dc', 2.7)
   sun.castShadow = true
   sun.shadow.bias = -0.0004
   sun.shadow.normalBias = 0.03
@@ -55,16 +63,15 @@ export function createStage(renderer: WebGPURenderer): Stage {
   const stage: Stage = {
     scene,
     sun,
-    setQuality(q) {
-      sun.castShadow = q > 0
-      const size = q === 2 ? 4096 : 2048
-      if (sun.shadow.mapSize.x !== size) {
+    setShadow(size) {
+      sun.castShadow = size > 0
+      if (size && sun.shadow.mapSize.x !== size) {
         sun.shadow.mapSize.set(size, size)
         sun.shadow.map?.dispose()
         sun.shadow.map = null
       }
     },
   }
-  stage.setQuality(2)
+  stage.setShadow(4096)
   return stage
 }

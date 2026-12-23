@@ -84,3 +84,8 @@ export async function loadCells(res: 3 | 4): Promise<Cells> {
 export async function loadSlots(iso3: string): Promise<Float32Array> {
   return Float32Array.from(new Int16Array(await bytes(`slots/${iso3}.bin`)), (v) => v / 32767)
 }
+
+/** Two bytes per cell: turn of the hexagon (0…256 = 0…60° counter-clockwise from east) and its size. */
+export async function loadHex(resolution: 3 | 4): Promise<Uint8Array> {
+  return new Uint8Array(await bytes(`hex-${resolution}.bin`))
+}

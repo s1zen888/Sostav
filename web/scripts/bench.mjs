@@ -1,0 +1,15 @@
+// Times the flight. Usage: node scripts/bench.mjs <strong|weak> <webgpu|webgl>
+import { chromium } from '@playwright/test'
+
+const [card, engine] = process.argv.slice(2)
+const pick = card === 'weak' ? ['--use-webgpu-power-preference=force-low-power', '--force_low_power_gpu'] : ['--use-webgpu-power-preference=force-high-performance', '--force_high_performance_gpu']
+const browser = await chromium.launch({
+  channel: 'msedge',
+  args: ['--enable-unsafe-webgpu', '--enable-gpu', '--use-angle=d3d11', '--ignore-gpu-blocklist', '--disable-gpu-vsync', '--disable-frame-rate-limit', ...pick],
+})
+const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } })
+page.on('pageerror', (e) => { console.log('pageerror', e.stack?.slice(0, 900)); process.exit(1) })
+await page.goto(`http://127.0.0.1:5190/?bench=1&secs=${process.argv[4] ?? 20}${engine === 'webgl' ? '&gl=webgl' : ''}`)
+await page.waitForSelector('html[data-bench]', { timeout: 60000, state: 'attached' })
+console.log(await page.locator('html').getAttribute('data-bench'))
+await browser.close()

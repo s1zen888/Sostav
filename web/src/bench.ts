@@ -1,0 +1,64 @@
+import type { WebGPURenderer } from 'three/webgpu'
+import { finisher, type Backend } from './engine/renderer'
+
+export interface Result {
+  gpu: string
+  backend: Backend
+  size: [number, number]
+  /** median and 95th percentile of the time a frame takes, ms, for the whole flight and by its parts */
+  all: [number, number]
+  parts: Record<string, [number, number]>
+  frames: number
+  triangles: number
+}
+
+async function gpuName(renderer: WebGPURenderer, backend: Backend): Promise<string> {
+  if (backend === 'webgl2') {
+    const gl = (renderer.backend as unknown as { gl: WebGL2RenderingContext }).gl
+    const info = gl.getExtension('WEBGL_debug_renderer_info')
+    return String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER))
+  }
+  const { info } = (renderer.backend as unknown as { device: GPUDevice & { adapterInfo: GPUAdapterInfo } }).device.adapterInfo
+    ? { info: (renderer.backend as unknown as { device: { adapterInfo: GPUAdapterInfo } }).device.adapterInfo }
+    : { info: (await navigator.gpu.requestAdapter())!.info }
+  return [info.vendor, info.architecture, info.device, info.description].filter(Boolean).join(' ')
+}
+
+const spread = (v: number[]): [number, number] => {
+  const s = [...v].sort((a, b) => a - b)
+  return [s[Math.floor(s.length * 0.5)] ?? 0, s[Math.floor(s.length * 0.95)] ?? 0].map((x) => Math.round(x * 100) / 100) as [number, number]
+}
+
+/**
+ * Flies through the whole shot and times every frame from the first line of code to the last pixel.
+ * Work is not overlapped the way a browser does it, so the numbers are slightly worse than in real use.
+ */
+export async function fly(renderer: WebGPURenderer, backend: Backend, draw: (u: number) => void, seconds = 20): Promise<Result> {
+  const gaps: { u: number; ms: number }[] = []
+  const finish = finisher(renderer, backend)
+  let triangles = 0
+  for (let k = 0; k < 20; k++) {
+    draw(k / 19)
+    await finish()
+  }
+  const start = performance.now()
+  for (let u = 0; u < 1; ) {
+    await new Promise(requestAnimationFrame)
+    const from = performance.now()
+    u = Math.min(1, (from - start) / (seconds * 1000))
+    draw(u)
+    await finish()
+    gaps.push({ u, ms: performance.now() - from })
+    triangles = Math.max(triangles, renderer.info.render.triangles)
+  }
+  const part = (a: number, b: number) => spread(gaps.filter((g) => g.u >= a && g.u < b).map((g) => g.ms))
+  return {
+    gpu: await gpuName(renderer, backend),
+    backend,
+    size: [renderer.domElement.width, renderer.domElement.height],
+    all: spread(gaps.map((g) => g.ms)),
+    parts: { 'предмет': part(0, 0.15), 'отъезд': part(0.15, 0.5), 'перелёт': part(0.5, 0.7), 'планета': part(0.7, 1.01) },
+    frames: gaps.length,
+    triangles,
+  }
+}

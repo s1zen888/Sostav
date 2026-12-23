@@ -13,6 +13,7 @@ H, R, HOOP = 1.2, 0.399, 0.416
 SPREAD = 2 * (HOOP + 0.004) / math.sqrt(3)
 
 PAINT = Surface(srgb("#17191b"), 0.0, 0.34)
+WORN = Surface(srgb("#36383a"), 0.25, 0.5)  # a chipped lid seen from afar
 STEEL = Surface(srgb("#8d8f8f"), 1.0, 0.42)
 CRUDE = Surface(srgb("#0b0705"), 0.0, 0.045, liquid=1.0)
 ZINC = Surface(srgb("#a9adad"), 1.0, 0.33)
@@ -20,8 +21,7 @@ ZINC = Surface(srgb("#a9adad"), 1.0, 0.33)
 
 def _wall(detail: int) -> list[tuple[float, float]]:
     if detail == 1:
-        return [(0.36, 0.0), (R + 0.012, 0.0), (R, 0.04), (R, 0.38), (HOOP, 0.41), (R, 0.44),
-                (R, 0.76), (HOOP, 0.79), (R, 0.82), (R + 0.012, H), (R - 0.02, H), (R - 0.02, H - 0.05)]
+        return [(R, 0.0), (R, 0.74), (HOOP, 0.79), (R, 0.84), (R, H - 0.03)]
     p = [(0.0, 0.03), (R - 0.03, 0.03), (R - 0.025, 0.004), (R - 0.012, 0.0), (R + 0.006, 0.0), (R + 0.013, 0.008),
          (R + 0.013, 0.026), (R + 0.002, 0.036), (R, 0.05)]
     for z in (0.405, 0.795):  # rolling hoops
@@ -48,7 +48,7 @@ def _dents(seed: float):
 def _hull(seg: int) -> list[tuple[float, float]]:
     out = []
     for k in range(3):
-        c = 2 * math.pi * k / 3 + math.pi / 2
+        c = 2 * math.pi * k / 3  # towards the corners of the hexagon
         for i in range(seg + 1):
             a = c - math.pi / 3 + 2 * math.pi / 3 * i / seg
             out.append((SPREAD * math.cos(c) + R * math.cos(a), SPREAD * math.sin(c) + R * math.sin(a)))
@@ -60,12 +60,14 @@ def build(detail: int) -> Model:
     if detail == 2:
         m.add(lathe([(0.86, 0.0), (0.86, 1.13), (0.0, 1.13)], 6), Surface(srgb("#121314"), 0.0, 0.16))
         return m
-    seg = 49 if detail == 0 else 11
+    seg = 49 if detail == 0 else 14
     for k in range(3):
-        c = 2 * math.pi * k / 3 + math.pi / 2
+        c = 2 * math.pi * k / 3  # towards the corners of the hexagon
         at = Matrix.Translation((SPREAD * math.cos(c), SPREAD * math.sin(c), 0)) @ Matrix.Rotation(1.7 * k, 4, "Z")
         m.add(lathe(_wall(detail), seg, _dents(k * 2.1) if detail == 0 else None), PAINT, at)
         inner = R - 0.018
+        if detail == 1:
+            m.add(lathe([(R, H - 0.03), (R + 0.014, H - 0.012), (inner, H), (inner, H - 0.04)], seg), STEEL, at)
         if k != 0:
             level = H - (0.022 if k == 1 else 0.034)
             rim = [(inner, level + 0.005), (inner - 0.008, level + 0.001), (inner - 0.03, level), (0.0, level)]
@@ -73,7 +75,7 @@ def build(detail: int) -> Model:
             continue
         z = H - 0.03
         if detail == 1:
-            m.add(lathe([(inner, z), (0.0, z)], seg), PAINT, at)
+            m.add(lathe([(inner, z), (0.0, z)], seg), WORN, at)
             continue
         lid = [(inner, z), (0.345, z), (0.337, z - 0.007), (0.329, z), (0.225, z), (0.218, z + 0.005), (0.0, z + 0.005)]
         m.add(lathe(lid, seg), PAINT, at)

@@ -1,0 +1,42 @@
+import { Vector3 } from 'three'
+import { describe, expect, test } from 'vitest'
+import { cameraAt, type Subject } from '../src/shot/camera'
+import { R, raise } from '../src/world/globe'
+
+const subject: Subject = { hero: new Vector3(-3, R + 9, 12) }
+const steps = 2000
+
+describe.each([['wide', 16 / 9], ['phone', 9 / 19]])('%s screen', (_, aspect) => {
+  const shots = Array.from({ length: steps + 1 }, (_, n) => cameraAt(n / steps, aspect, subject))
+  const dir = (n: number) => shots[n]!.target.clone().sub(shots[n]!.position).normalize()
+
+  test('every number is finite', () => {
+    for (const s of shots)
+      for (const v of [...s.position.toArray(), ...s.target.toArray(), ...s.up.toArray(), s.fov, s.focus, ...s.shift])
+        expect(Number.isFinite(v)).toBe(true)
+  })
+
+  test('the horizon stays level', () => {
+    shots.forEach((s, n) => {
+      const right = dir(n).cross(s.up).normalize()
+      expect(Math.abs(Math.asin(right.y)) * (180 / Math.PI)).toBeLessThan(0.01)
+    })
+  })
+
+  test('the camera only pulls back once the first item has been seen', () => {
+    const far = shots.map((s) => s.position.distanceTo(s.target))
+    for (let n = Math.ceil(0.15 * steps); n < steps; n++) expect(far[n + 1]!).toBeGreaterThanOrEqual(far[n]! - 1e-6)
+  })
+
+  test('no jerks in direction', () => {
+    for (let n = 0; n < steps; n++) expect(dir(n).angleTo(dir(n + 1)) * (180 / Math.PI)).toBeLessThan(0.5)
+  })
+
+  test('the camera stays above the goods', () => {
+    shots.forEach((s, n) => {
+      const ground = raise(n / steps).altitude
+      if (n / steps < 0.7) expect(s.position.y).toBeGreaterThan(R + ground + 1.2)
+      else expect(s.position.length()).toBeGreaterThan(R + 10)
+    })
+  })
+})

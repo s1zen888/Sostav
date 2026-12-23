@@ -276,7 +276,7 @@ def hexagons(cells: Sequence[Cell], res: int) -> np.ndarray:
         cos = math.cos(math.radians(c.lat))
         corners = np.array(h3.cell_to_boundary(h3.latlng_to_cell(c.lat, c.lon, res)))
         east = ((corners[:, 1] - c.lon + 180) % 360 - 180) * cos
-        z = np.radians(east + 1j * (corners[:, 0] - c.lat)) * 6371
+        z = (east + 1j * (corners[:, 0] - c.lat)) * math.pi / 180 * 6371
         # Averaged over the corners as a sixth harmonic, so that no single corner decides.
         turn = np.angle(np.sum((z / np.abs(z)) ** 6)) / (2 * math.pi) % 1
         out[n] = int(turn * 256) % 256, min(255, round(float(np.abs(z).mean()) / HEX_KM[res] * 255))

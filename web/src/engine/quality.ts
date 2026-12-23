@@ -1,0 +1,49 @@
+export type Level = 0 | 1 | 2 | 3
+export const TOP: Level = 3
+
+export interface Look {
+  /** shallow focus of a macro lens */
+  lens: boolean
+  /** side of the shadow map, 0 = no shadows */
+  shadow: number
+  /** shadows on the planet, the most expensive ones */
+  planetShadow: boolean
+  /** how near an item must be, in its own radii, to get the detailed model */
+  near: number
+  /** most pixels per CSS pixel */
+  pixels: number
+  /** H3 resolution of the planet; chosen once, while the page loads */
+  grid: 3 | 4
+}
+
+export const LOOKS: readonly Look[] = [
+  { lens: false, shadow: 0, planetShadow: false, near: 6, pixels: 0.65, grid: 3 },
+  { lens: false, shadow: 1024, planetShadow: false, near: 8, pixels: 0.75, grid: 3 },
+  { lens: false, shadow: 2048, planetShadow: true, near: 12, pixels: 1.25, grid: 4 },
+  { lens: true, shadow: 4096, planetShadow: true, near: 42, pixels: 2, grid: 4 },
+]
+
+/** Slowest frame that still feels smooth, ms (45 frames per second). */
+const LIMIT = 22
+const WINDOW = 24
+
+/** Watches frame times and lowers the quality when the graphics card cannot keep up. */
+export class Governor {
+  onChange?: (level: Level) => void
+  private times: number[] = []
+
+  constructor(public level: Level) {}
+
+  frame(ms: number): void {
+    this.times.push(ms)
+    if (this.times.length < WINDOW) return
+    const middle = this.times.sort((a, b) => a - b)[WINDOW >> 1]!
+    this.times = []
+    if (middle <= LIMIT || this.level === 0) return
+    this.level = (this.level - 1) as Level
+    this.onChange?.(this.level)
+  }
+}
+
+/** Level to start with, from the time one frame took at the best quality. */
+export const firstLevel = (ms: number): Level => (ms < 16 ? 3 : ms < 24 ? 2 : ms < 50 ? 1 : 0)

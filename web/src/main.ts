@@ -1,15 +1,41 @@
-import { Mesh, MeshStandardNodeMaterial, PerspectiveCamera, SphereGeometry } from 'three/webgpu'
-import { createRenderer, NoGraphicsError } from './engine/renderer'
+import { PerspectiveCamera } from 'three/webgpu'
+import { createRenderer, finisher, NoGraphicsError } from './engine/renderer'
+import { firstLevel, Governor, LOOKS, TOP, type Level } from './engine/quality'
 import { createStage } from './engine/stage'
+import { fly } from './bench'
+import { Shot } from './shot/shot'
+import { damp, ease } from './world/motion'
 
 const root = document.documentElement
 const holder = document.querySelector<HTMLElement>('#stage')!
+const story = document.querySelector<HTMLElement>('#story')!
 const notice = document.querySelector<HTMLElement>('#notice')!
 const query = new URLSearchParams(location.search)
+const still = query.has('u') ? Math.min(1, Math.max(0, Number(query.get('u')) || 0)) : query.get('view') === 'country' ? 0.42 : null
 
 function say(text: string): void {
   notice.textContent = text
   notice.hidden = false
+}
+
+const part = (u: number, from: number, to: number) => ease(Math.min(1, Math.max(0, (u - from) / (to - from))))
+
+function writeStory(shot: Shot): (u: number) => void {
+  const line = (...rows: string[]) => rows.map((r) => `<span class="line"><span>${r}</span></span>`).join('')
+  const { country, count } = shot.info
+  story.innerHTML = `<div class="scene">
+    <p class="caption">${line(`${country.ru} продаёт миру`, `одну нефть. Почти: ${count} из 1000.`)}</p>
+    <h1 class="title">${line('Из чего', 'сделаны', 'страны')}</h1>
+  </div>`
+  const caption = [...story.querySelectorAll<HTMLElement>('.caption .line > span')]
+  const title = [...story.querySelectorAll<HTMLElement>('.title .line > span')]
+  return (u) => {
+    caption.forEach((el, k) => {
+      el.style.setProperty('--in', String(part(u, 0.4 + k * 0.012, 0.46 + k * 0.012)))
+      el.style.setProperty('--out', String(part(u, 0.53 + k * 0.01, 0.58 + k * 0.01)))
+    })
+    title.forEach((el, k) => el.style.setProperty('--in', String(part(u, 0.8 + k * 0.025, 0.93 + k * 0.025))))
+  }
 }
 
 let losses = 0
@@ -28,28 +54,104 @@ async function boot(): Promise<void> {
       else setTimeout(start, 300)
     },
   })
-  const { scene, sun } = createStage(renderer)
-  sun.position.set(-3, 5, 4)
-  const ball = new Mesh(new SphereGeometry(1, 64, 32), new MeshStandardNodeMaterial({ color: '#b5562c', metalness: 1, roughness: 0.3 }))
-  scene.add(ball)
-  const camera = new PerspectiveCamera(35, 1, 0.1, 100)
-  camera.position.set(0, 0, 5)
+  const stage = createStage(renderer)
+  const camera = new PerspectiveCamera(30, 1, 0.1, 1000)
+  const phone = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 600
+  const asked = query.has('q') ? (Math.min(TOP, Math.max(0, Math.trunc(Number(query.get('q'))) || 0)) as Level) : null
+  const governor = new Governor(asked ?? (phone ? 1 : TOP))
+  const shot = await Shot.load(renderer, stage, camera, 'AGO', LOOKS[governor.level]!.grid)
+  const write = writeStory(shot)
 
+  let stale = true
   const fit = () => {
-    renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
+    stale = true
+    renderer.setPixelRatio(Math.min(devicePixelRatio, LOOKS[governor.level]!.pixels))
     renderer.setSize(innerWidth, innerHeight, false)
     camera.aspect = innerWidth / innerHeight
-    camera.updateProjectionMatrix()
   }
+  // The length of the page changes with the window, so the place in the story is kept as a share of it.
+  const read = () => scrollY / Math.max(1, story.offsetHeight - innerHeight)
+  let goal = still ?? read()
+  let u = goal
   fit()
-  addEventListener('resize', fit)
+  addEventListener('scroll', () => { if (still === null) goal = read() }, { passive: true })
+  addEventListener('resize', () => {
+    const at = goal
+    fit()
+    if (still === null) scrollTo(0, at * (story.offsetHeight - innerHeight))
+    goal = at
+  })
+
+  const show = (at: number) => {
+    shot.seek(at)
+    write(at)
+    root.dataset.u = at.toFixed(5)
+  }
+  // Everything the flight will need is compiled now, so nothing stutters on the way.
+  const finish = finisher(renderer, backend)
+  const warmUp = async () => {
+    for (const at of [1, 0.6, 0.3, 0, u]) {
+      show(at)
+      await renderer.compileAsync(stage.scene, camera)
+      shot.lens.render()
+      await finish()
+    }
+  }
+  const time = async (at: number) => {
+    const runs: number[] = []
+    for (let k = 0; k < 4; k++) {
+      const from = performance.now()
+      show(at)
+      shot.lens.render()
+      await finish()
+      runs.push(performance.now() - from)
+    }
+    return Math.min(...runs)
+  }
+  const settle = (level: Level) => {
+    governor.level = level
+    shot.setLook(LOOKS[level]!)
+    fit()
+  }
+  settle(governor.level)
+  await warmUp()
+  if (asked === null) {
+    const level = Math.min(governor.level, firstLevel(Math.max(await time(0), await time(0.3), await time(1)))) as Level
+    if (level !== governor.level) {
+      await shot.regrid(LOOKS[level]!.grid)
+      settle(level)
+      await warmUp()
+    }
+    governor.onChange = settle
+  }
+  root.dataset.level = String(governor.level)
+  Object.assign(window, { sostav: { show, render: () => shot.lens.render(), renderer, shot } })
+
+  if (query.get('bench') === '1') {
+    root.dataset.bench = JSON.stringify({ level: governor.level, ...(await fly(renderer, backend, (at) => { show(at); shot.lens.render() }, Number(query.get('secs')) || 20)) })
+    root.dataset.ready = 'true'
+    return
+  }
+
+  let last = performance.now()
   let frames = 0
-  renderer.setAnimationLoop(() => {
-    renderer.render(scene, camera)
-    if (++frames === 2) {
+  let drawn = NaN
+  renderer.setAnimationLoop((now: number) => {
+    const gap = now - last
+    last = now
+    u = damp(u, goal, 5, Math.min(0.05, Math.max(0, gap / 1000)))
+    if (Math.abs(goal - u) < 1e-5) u = goal
+    // Nothing moves unless the reader does, so a still picture costs nothing.
+    if (u === drawn && !stale && query.get('hold') !== '1') return
+    if (query.get('hold') !== '1') show(u)
+    if (drawn !== u && frames > 3) governor.frame(gap)
+    drawn = u
+    stale = false
+    shot.lens.render()
+    if (++frames === 3) {
       root.dataset.backend = backend
       root.dataset.ready = 'true'
-    }
+    } else if (frames < 3) stale = true
   })
 }
 

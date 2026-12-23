@@ -8,7 +8,7 @@ import bpy
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-IDS = ("oil", "copper", "gold", "other")
+IDS = ("oil", "copper", "gold", "gas", "transport", "other")
 
 
 def main() -> None:

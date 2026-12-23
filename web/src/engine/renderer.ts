@@ -43,3 +43,14 @@ export async function createRenderer(
   const backend = 'isWebGPUBackend' in renderer.backend && renderer.backend.isWebGPUBackend ? 'webgpu' : 'webgl2'
   return { renderer, backend }
 }
+
+/** Waits until the graphics card has really finished everything sent to it. */
+export function finisher(renderer: WebGPURenderer, backend: Backend): () => Promise<unknown> {
+  if (backend === 'webgpu') {
+    const { device } = renderer.backend as unknown as { device: GPUDevice }
+    return () => device.queue.onSubmittedWorkDone()
+  }
+  const { gl } = renderer.backend as unknown as { gl: WebGL2RenderingContext }
+  const pixel = new Uint8Array(4)
+  return async () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel)
+}
