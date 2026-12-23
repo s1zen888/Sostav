@@ -1,0 +1,8 @@
+data/raw/
+data/work/
+node_modules/
+web/dist/
+.venv/
+__pycache__/
+*.blend1
+.superpowers/
