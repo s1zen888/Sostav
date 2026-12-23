@@ -38,7 +38,11 @@ export async function createRenderer(
   })
   renderer.outputColorSpace = SRGBColorSpace
   renderer.toneMapping = NeutralToneMapping
-  renderer.onDeviceLost = () => opts.onLost?.()
+  const own = renderer.onDeviceLost
+  renderer.onDeviceLost = (info) => {
+    own.call(renderer, info) // three stops drawing on a dead card only after its own handler has run
+    opts.onLost?.()
+  }
   await renderer.init()
   const backend = 'isWebGPUBackend' in renderer.backend && renderer.backend.isWebGPUBackend ? 'webgpu' : 'webgl2'
   return { renderer, backend }
@@ -52,5 +56,10 @@ export function finisher(renderer: WebGPURenderer, backend: Backend): () => Prom
   }
   const { gl } = renderer.backend as unknown as { gl: WebGL2RenderingContext }
   const pixel = new Uint8Array(4)
-  return async () => gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel)
+  return async () => {
+    const bound = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING) as WebGLFramebuffer | null
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null)
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel)
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, bound)
+  }
 }

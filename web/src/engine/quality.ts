@@ -23,23 +23,30 @@ export const LOOKS: readonly Look[] = [
   { lens: true, shadow: 4096, planetShadow: true, near: 42, pixels: 2, grid: 4 },
 ]
 
-/** Slowest frame that still feels smooth, ms (45 frames per second). */
-const LIMIT = 22
-const WINDOW = 24
+/** Longest work on one frame that still feels smooth, ms: 45 frames per second, 30 on a phone. */
+export const DESK = 22
+export const PHONE = 33
+const WINDOW = 8
 
-/** Watches frame times and lowers the quality when the graphics card cannot keep up. */
+/**
+ * Lowers the quality when the graphics card cannot keep up. It is fed the time the work on a frame took,
+ * not the gap between frames: a browser saving battery shows 30 frames a second on any card.
+ */
 export class Governor {
   onChange?: (level: Level) => void
   private times: number[] = []
 
-  constructor(public level: Level) {}
+  constructor(
+    public level: Level,
+    private readonly limit = DESK,
+  ) {}
 
   frame(ms: number): void {
     this.times.push(ms)
     if (this.times.length < WINDOW) return
     const middle = this.times.sort((a, b) => a - b)[WINDOW >> 1]!
     this.times = []
-    if (middle <= LIMIT || this.level === 0) return
+    if (middle <= this.limit || this.level === 0) return
     this.level = (this.level - 1) as Level
     this.onChange?.(this.level)
   }

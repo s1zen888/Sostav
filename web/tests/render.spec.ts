@@ -49,3 +49,54 @@ test('comes back after the graphics card resets', async ({ page }) => {
   await ready(page)
   expect(await colours(page)).toBeGreaterThan(50)
 })
+
+test('a reset while the page is still loading leaves one working scene', async ({ page }) => {
+  await page.addInitScript(() => {
+    const signals: (AbortSignal | undefined)[] = []
+    const add = window.addEventListener.bind(window)
+    window.addEventListener = ((type: string, f: EventListener, o?: AddEventListenerOptions) => {
+      if (type === 'scroll') signals.push(o?.signal)
+      add(type, f, o)
+    }) as typeof window.addEventListener
+    Object.assign(window, { liveScrolls: () => signals.filter((s) => !s?.aborted).length })
+  })
+  let release = () => {}
+  const held = new Promise<void>((r) => (release = r))
+  await page.route('**/models/*.glb', async (route) => {
+    await held
+    await route.continue()
+  })
+  await page.goto('/?gl=webgl')
+  await page.waitForRequest('**/models/oil.glb')
+  await page.evaluate(() => document.querySelector('canvas')!.getContext('webgl2')!.getExtension('WEBGL_lose_context')!.loseContext())
+  await page.waitForTimeout(600)
+  release()
+  await ready(page)
+  await page.waitForTimeout(1500)
+  expect(await page.evaluate(() => (window as unknown as { liveScrolls(): number }).liveScrolls())).toBe(1)
+  await expect(page.locator('#notice')).toBeHidden()
+  expect(await colours(page)).toBeGreaterThan(50)
+})
+
+test('a browser that caps the page at 30 frames does not lose quality', async ({ page }) => {
+  await page.addInitScript(() => {
+    const raf = window.requestAnimationFrame.bind(window)
+    window.requestAnimationFrame = (cb) => {
+      const from = performance.now()
+      const wait = (t: number): number => raf(performance.now() - from < 30 ? wait : () => cb(t))
+      return raf(wait)
+    }
+  })
+  await page.goto('/')
+  await ready(page)
+  const width = () => page.locator('canvas').evaluate((c) => (c as HTMLCanvasElement).width)
+  const before = await width()
+  await page.evaluate(async () => {
+    const end = document.querySelector<HTMLElement>('#story')!.offsetHeight - innerHeight
+    for (let k = 0; k <= 60; k++) {
+      scrollTo(0, (end * k) / 60)
+      await new Promise((r) => setTimeout(r, 100))
+    }
+  })
+  expect(await width()).toBe(before)
+})

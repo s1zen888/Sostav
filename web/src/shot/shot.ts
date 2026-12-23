@@ -30,7 +30,7 @@ async function build({ meta, comp, lods, home, xy }: Kit, res: 3 | 4): Promise<{
   const slot = meta.countries[home]!.slot!
   const turn = globeTurn(slot.lon, slot.lat)
   const axis = new Vector3(0, 0, 1).applyMatrix4(turn)
-  const sells = (c: number) => comp.of('sells', YEAR, c)
+  const sells = (c: number) => comp.of(c)
 
   const all: PlanetCell[] = []
   const owned = new Map<number, number[]>()
@@ -82,7 +82,7 @@ async function build({ meta, comp, lods, home, xy }: Kit, res: 3 | 4): Promise<{
 }
 
 export class Shot {
-  readonly info: { country: CountryInfo; count: number }
+  readonly info: { country: CountryInfo; count: number; year: number }
   readonly lens: Lens
   private readonly subject: Subject
   private readonly fogRange = uniform(vec2(1e4, 2e4) as never) as unknown as { value: { x: number; y: number } }
@@ -98,13 +98,13 @@ export class Shot {
     private country: Country,
   ) {
     this.lens = createLens(renderer, stage.scene, camera)
-    const values = kit.comp.of('sells', YEAR, kit.home)
+    const values = kit.comp.of(kit.home)
     const top = values.indexOf(Math.max(...values))
     const shown = country.items.map((i) => i.group === top)
     // Open deep inside the largest patch, where nothing but this product is in sight.
     const spots = country.items.map((i) => i.raised)
     this.subject = { hero: spots[deepest(spots, shown)]!.clone() }
-    this.info = { country: kit.meta.countries[kit.home]!, count: shown.filter(Boolean).length }
+    this.info = { country: kit.meta.countries[kit.home]!, count: shown.filter(Boolean).length, year: YEAR }
     stage.scene.add(planet, country.object)
     this.atmosphere()
   }
@@ -112,7 +112,7 @@ export class Shot {
   static async load(renderer: WebGPURenderer, stage: Stage, camera: PerspectiveCamera, iso3: string, grid: 3 | 4): Promise<Shot> {
     const meta = await loadMeta()
     const home = meta.countries.findIndex((c) => c.iso3 === iso3 && c.slot)
-    const [comp, xy, lods] = await Promise.all([loadComp(meta), loadSlots(iso3), loadModels(meta.groups.map((g) => g.id))])
+    const [comp, xy, lods] = await Promise.all([loadComp(meta, 'sells', YEAR), loadSlots(iso3), loadModels(meta.groups.map((g) => g.id))])
     const kit = { meta, comp, lods, home, xy }
     const { planet, country } = await build(kit, grid)
     return new Shot(renderer, stage, camera, kit, grid, planet, country)

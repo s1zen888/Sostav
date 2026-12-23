@@ -1,6 +1,6 @@
 import { PerspectiveCamera } from 'three/webgpu'
 import { createRenderer, finisher, NoGraphicsError } from './engine/renderer'
-import { firstLevel, Governor, LOOKS, TOP, type Level } from './engine/quality'
+import { DESK, firstLevel, Governor, LOOKS, PHONE, TOP, type Level } from './engine/quality'
 import { createStage } from './engine/stage'
 import { fly } from './bench'
 import { Shot } from './shot/shot'
@@ -22,9 +22,10 @@ const part = (u: number, from: number, to: number) => ease(Math.min(1, Math.max(
 
 function writeStory(shot: Shot): (u: number) => void {
   const line = (...rows: string[]) => rows.map((r) => `<span class="line"><span>${r}</span></span>`).join('')
-  const { country, count } = shot.info
+  const { country, count, year } = shot.info
   story.innerHTML = `<div class="scene">
-    <p class="caption">${line(`${country.ru} продаёт миру`, `одну нефть. Почти: ${count} из 1000.`)}</p>
+    <p class="caption">${line(`${country.ru} продаёт миру`, `одну нефть. Почти: ${count} из 1000.`)}
+      <small class="line"><span>Одна сота — тысячная часть экспорта, ${year} год</span></small></p>
     <h1 class="title">${line('Из чего', 'сделаны', 'страны')}</h1>
   </div>`
   const caption = [...story.querySelectorAll<HTMLElement>('.caption .line > span')]
@@ -40,26 +41,30 @@ function writeStory(shot: Shot): (u: number) => void {
 
 let losses = 0
 
-async function boot(): Promise<void> {
+/** One life of the scene, from an empty canvas until the graphics card is lost. */
+async function boot(life: AbortController): Promise<void> {
   const canvas = document.createElement('canvas')
   holder.replaceChildren(canvas)
-  let alive = true
   const { renderer, backend } = await createRenderer(canvas, {
     forceWebGL: query.get('gl') === 'webgl' || losses > 1,
     onLost: () => {
-      if (!alive) return
-      alive = false
+      if (life.signal.aborted) return
+      life.abort()
       renderer.setAnimationLoop(null)
       if (++losses > 4) say('Видеокарта перестала отвечать. Обновите страницу.')
       else setTimeout(start, 300)
     },
   })
+  // Whatever was being waited for, a scene whose card is gone must not go on.
+  const alive = () => life.signal.throwIfAborted()
+  alive()
   const stage = createStage(renderer)
   const camera = new PerspectiveCamera(30, 1, 0.1, 1000)
   const phone = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 600
   const asked = query.has('q') ? (Math.min(TOP, Math.max(0, Math.trunc(Number(query.get('q'))) || 0)) as Level) : null
-  const governor = new Governor(asked ?? (phone ? 1 : TOP))
+  const governor = new Governor(asked ?? (phone ? 1 : TOP), phone ? PHONE : DESK)
   const shot = await Shot.load(renderer, stage, camera, 'AGO', LOOKS[governor.level]!.grid)
+  alive()
   const write = writeStory(shot)
 
   let stale = true
@@ -74,13 +79,13 @@ async function boot(): Promise<void> {
   let goal = still ?? read()
   let u = goal
   fit()
-  addEventListener('scroll', () => { if (still === null) goal = read() }, { passive: true })
+  addEventListener('scroll', () => { if (still === null) goal = read() }, { passive: true, signal: life.signal })
   addEventListener('resize', () => {
     const at = goal
     fit()
     if (still === null) scrollTo(0, at * (story.offsetHeight - innerHeight))
     goal = at
-  })
+  }, { signal: life.signal })
 
   const show = (at: number) => {
     shot.seek(at)
@@ -93,8 +98,10 @@ async function boot(): Promise<void> {
     for (const at of [1, 0.6, 0.3, 0, u]) {
       show(at)
       await renderer.compileAsync(stage.scene, camera)
+      alive()
       shot.lens.render()
       await finish()
+      alive()
     }
   }
   const time = async (at: number) => {
@@ -104,6 +111,7 @@ async function boot(): Promise<void> {
       show(at)
       shot.lens.render()
       await finish()
+      alive()
       runs.push(performance.now() - from)
     }
     return Math.min(...runs)
@@ -119,6 +127,7 @@ async function boot(): Promise<void> {
     const level = Math.min(governor.level, firstLevel(Math.max(await time(0), await time(0.3), await time(1)))) as Level
     if (level !== governor.level) {
       await shot.regrid(LOOKS[level]!.grid)
+      alive()
       settle(level)
       await warmUp()
     }
@@ -135,8 +144,10 @@ async function boot(): Promise<void> {
 
   let last = performance.now()
   let frames = 0
+  let moving = 0
   let drawn = NaN
   renderer.setAnimationLoop((now: number) => {
+    const from = performance.now()
     const gap = now - last
     last = now
     u = damp(u, goal, 5, Math.min(0.05, Math.max(0, gap / 1000)))
@@ -144,10 +155,11 @@ async function boot(): Promise<void> {
     // Nothing moves unless the reader does, so a still picture costs nothing.
     if (u === drawn && !stale && query.get('hold') !== '1') return
     if (query.get('hold') !== '1') show(u)
-    if (drawn !== u && frames > 3) governor.frame(gap)
+    const measured = drawn !== u && ++moving % 6 === 0
     drawn = u
     stale = false
     shot.lens.render()
+    if (measured) void finish().then(() => life.signal.aborted || governor.frame(performance.now() - from), () => {})
     if (++frames === 3) {
       root.dataset.backend = backend
       root.dataset.ready = 'true'
@@ -156,7 +168,10 @@ async function boot(): Promise<void> {
 }
 
 function start(): void {
-  boot().catch((err: unknown) => {
+  const life = new AbortController()
+  notice.hidden = true
+  boot(life).catch((err: unknown) => {
+    if (life.signal.aborted) return // the next scene is already on its way
     if (err instanceof NoGraphicsError) say('Этому браузеру не хватает 3D. Откройте сайт в свежем Chrome, Edge, Firefox или Safari.')
     else {
       say('Не получилось загрузить сцену. Проверьте интернет и обновите страницу.')

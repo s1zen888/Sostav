@@ -19,6 +19,15 @@ ROOT = Path(__file__).parent.parent
 _ISO = {"S19": "TWN"}
 
 
+DIRECTIONS = ("sells", "buys")
+
+
+def read_comp(data: Path, meta: dict) -> np.ndarray:
+    """The whole table [direction, year, country, group], millions of dollars."""
+    shape = (meta["traders"], len(meta["groups"]))
+    return np.array([[np.fromfile(data / "comp" / f"{d}-{y}.bin", "<f4").reshape(shape) for y in meta["years"]] for d in DIRECTIONS])
+
+
 def population(path: Path, year: int = 2024) -> dict[str, float]:
     with gzip.open(path, "rt", encoding="utf-8-sig", newline="") as fh:
         return {
@@ -73,7 +82,11 @@ def build(
         ]
         write_cells(out / f"cells-{res}.bin", cells, index)
         hexagons(cells, res).tofile(out / f"hex-{res}.bin")
-    comp.astype("<f4").tofile(out / "comp.bin")
+    # One file per direction and year, so that a page loads only what it shows.
+    (out / "comp").mkdir(exist_ok=True)
+    for d, name in enumerate(DIRECTIONS):
+        for y, year in enumerate(years(flows)):
+            comp[d, y].astype("<f4").tofile(out / "comp" / f"{name}-{year}.bin")
     meta = {
         "source": "CEPII BACI HS92, version 202601", "years": years(flows), "traders": len(traders),
         "groups": [g._asdict() for g in GROUPS], "countries": everyone,

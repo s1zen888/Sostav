@@ -7,6 +7,7 @@ import duckdb
 import numpy as np
 
 from pipeline.build import ROOT
+from pipeline.build import read_comp
 from pipeline.composition import SELLS
 from pipeline.pick import biggest_shift, single_good
 
@@ -19,7 +20,7 @@ def main() -> None:
     meta = json.loads((data / "meta.json").read_text(encoding="utf-8"))
     n = meta["traders"]
     who, groups = meta["countries"][:n], [g["ru"] for g in meta["groups"]]
-    comp = np.fromfile(data / "comp.bin", "<f4").reshape(2, len(meta["years"]), n, len(groups)).astype(float)
+    comp = read_comp(data, meta).astype(float)
 
     con = duckdb.connect()
     con.execute("create view f as select * from read_parquet('data/work/flows.parquet')")

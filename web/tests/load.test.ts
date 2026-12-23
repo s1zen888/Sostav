@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { beforeAll, expect, test, vi } from 'vitest'
 import { loadCells, loadComp, loadMeta, loadSlots, NO_COUNTRY, type Meta } from '../src/data/load'
 
@@ -20,12 +20,28 @@ test('meta has 30 years, 22 groups and named countries', () => {
 })
 
 test('composition is addressed by direction, year, country, group', async () => {
-  const comp = await loadComp(meta)
+  const [now, then] = await Promise.all([loadComp(meta, 'sells', 2024), loadComp(meta, 'sells', 1995)])
   const uz = meta.countries.findIndex((c) => c.iso3 === 'UZB')
-  const sells = comp.of('sells', 2024, uz)
-  expect(sells).toHaveLength(22)
-  expect(sells.reduce((a, b) => a + b, 0)).toBeGreaterThan(1000) // millions of dollars
-  expect(comp.of('sells', 1995, uz)).not.toEqual(sells)
+  expect(now.of(uz)).toHaveLength(22)
+  expect(now.of(uz).reduce((a, b) => a + b, 0)).toBeGreaterThan(1000) // millions of dollars
+  expect(then.of(uz)).not.toEqual(now.of(uz))
+  await expect(loadComp(meta, 'sells', 1980)).rejects.toThrow('1980')
+})
+
+test('Angola sells 772 thousandths of oil in 2024', async () => {
+  const values = (await loadComp(meta, 'sells', 2024)).of(meta.countries.findIndex((c) => c.iso3 === 'AGO'))
+  const oil = values[meta.groups.findIndex((g) => g.id === 'oil')]!
+  expect(Math.round((oil / values.reduce((a, b) => a + b, 0)) * 1000)).toBe(772)
+})
+
+test('everything the first scene needs fits the limits even without compression by the host', () => {
+  const size = (path: string) => statSync(new URL(path, root)).size
+  const common = ['meta.json', 'comp/sells-2024.bin', 'slots/AGO.bin'].map((f) => size(`data/${f}`))
+  const models = readdirSync(new URL('models/', root)).map((f) => size(`models/${f}`))
+  const fonts = ['SofiaSans.woff2', 'SofiaSansExtraCondensed.woff2'].map((f) => size(`fonts/${f}`))
+  const sum = [...common, ...models, ...fonts].reduce((a, b) => a + b, 0) + 280 * 1024 // code
+  expect(sum + size('data/cells-4.bin') + size('data/hex-4.bin')).toBeLessThan(2.5e6)
+  expect(sum + size('data/cells-3.bin') + size('data/hex-3.bin')).toBeLessThan(1.8e6)
 })
 
 test.each([3, 4] as const)('cells at level %i lie on the globe and name real countries', async (res) => {

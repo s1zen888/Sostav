@@ -30,9 +30,12 @@ export interface Cells {
   status: Uint8Array
 }
 
+export type Direction = 'sells' | 'buys'
+
+/** What every country sold or bought in one year. */
 export interface Composition {
   /** 22 values, millions of current US dollars */
-  of(direction: 'sells' | 'buys', year: number, country: number): number[]
+  of(country: number): number[]
 }
 
 async function get(path: string): Promise<Response> {
@@ -45,17 +48,12 @@ const bytes = async (path: string) => (await get(path)).arrayBuffer()
 
 export const loadMeta = async (): Promise<Meta> => (await get('meta.json')).json()
 
-export async function loadComp(meta: Meta): Promise<Composition> {
-  const all = new Float32Array(await bytes('comp.bin'))
+export async function loadComp(meta: Meta, direction: Direction, year: number): Promise<Composition> {
+  if (!meta.years.includes(year)) throw new RangeError(`Нет данных за ${year} год`)
+  const all = new Float32Array(await bytes(`comp/${direction}-${year}.bin`))
   const width = meta.groups.length
   return {
-    of(direction, year, country) {
-      const y = meta.years.indexOf(year)
-      if (y < 0) throw new RangeError(`Нет данных за ${year} год`)
-      if (country >= meta.traders) return new Array<number>(width).fill(0)
-      const start = (((direction === 'sells' ? 0 : meta.years.length) + y) * meta.traders + country) * width
-      return Array.from(all.subarray(start, start + width))
-    },
+    of: (country) => (country < meta.traders ? Array.from(all.subarray(country * width, (country + 1) * width)) : new Array<number>(width).fill(0)),
   }
 }
 

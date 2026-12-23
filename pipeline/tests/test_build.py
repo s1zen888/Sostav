@@ -3,7 +3,7 @@ import json
 import numpy as np
 import pytest
 
-from pipeline.build import build
+from pipeline.build import build, read_comp
 from pipeline.geo import NO_COUNTRY, read_cells
 from pipeline.tests.conftest import RAW
 
@@ -46,7 +46,8 @@ def test_seller_only_in_an_early_year_has_no_current_data(meta):
 
 
 def test_comp_file_layout(web, meta):
-    comp = np.fromfile(web / "comp.bin", "<f4").reshape(2, len(meta["years"]), meta["traders"], 22)
+    comp = read_comp(web, meta)
+    assert len(list((web / "comp").iterdir())) == 2 * len(meta["years"])
     n, _ = by_iso(meta, "TWN")
     electronics = [g["id"] for g in meta["groups"]].index("electronics")
     assert comp[0, 0, n, electronics] == pytest.approx(2.2)
