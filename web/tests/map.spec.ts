@@ -199,3 +199,39 @@ test('the page is not scrolled by the script when the bar of a phone browser com
   })
   expect(calls).toBe(0)
 })
+
+test('when the card slows down in the middle, the coarse grid comes with the next choice', async ({ page }) => {
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  await open(page, 'c=UZB')
+  const grid = () => page.evaluate(() => (window.sostav.world as unknown as { ground: { grid: number } }).ground.grid)
+  test.skip((await grid()) === 3, 'this card starts with the coarse grid')
+  await page.evaluate(() => (window.sostav as unknown as { governor: { onChange(level: number): void } }).governor.onChange(1))
+  await page.waitForTimeout(700)
+  expect(await grid()).toBe(4) // nothing is rebuilt before the reader's eyes
+  await page.evaluate(() => window.sostav.store.set({ country: 'FRA' }))
+  await rest(page)
+  expect(await grid()).toBe(3)
+  await page.evaluate(() => window.sostav.store.set({ country: null, year: 2001 }))
+  await rest(page)
+  await page.waitForTimeout(1900)
+  const { cells, groups } = await page.evaluate(() => {
+    const w = window.sostav.world as unknown as { ground: { count: number }; trade: { groups: Uint8Array } }
+    return { cells: w.ground.count, groups: w.trade.groups.length }
+  })
+  expect(groups).toBe(cells)
+  expect(errors).toEqual([])
+})
+
+for (const quality of [3, 1]) test(`at quality ${quality} nothing is left to compile when the first country is chosen on the map`, async ({ page }) => {
+  await open(page, `y=2024&q=${quality}`)
+  const programs = () => page.evaluate(() => (window.sostav as unknown as { renderer: { _pipelines: { caches: Map<string, unknown> } } }).renderer._pipelines.caches.size)
+  const before = await programs()
+  await page.evaluate(() => window.sostav.store.set({ country: 'DEU' }))
+  await rest(page)
+  await page.waitForTimeout(1500)
+  expect(await programs()).toBe(before)
+  await page.evaluate(() => window.sostav.store.set({ country: null }))
+  await rest(page)
+  expect(await programs()).toBe(before)
+})

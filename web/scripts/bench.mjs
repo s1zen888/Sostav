@@ -1,4 +1,4 @@
-// Times the flight. Usage: node scripts/bench.mjs <strong|weak> <webgpu|webgl>
+// Times the opening flight, or with "map" a tour of the map. Usage: node scripts/bench.mjs <strong|weak> <webgpu|webgl> [seconds|map]
 import { chromium } from '@playwright/test'
 
 const [card, engine] = process.argv.slice(2)
@@ -9,7 +9,7 @@ const browser = await chromium.launch({
 })
 const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } })
 page.on('pageerror', (e) => { console.log('pageerror', e.stack?.slice(0, 900)); process.exit(1) })
-await page.goto(`http://127.0.0.1:5190/?bench=1&secs=${process.argv[4] ?? 20}${engine === 'webgl' ? '&gl=webgl' : ''}`)
-await page.waitForSelector('html[data-bench]', { timeout: 60000, state: 'attached' })
+await page.goto(`http://127.0.0.1:5190/?bench=${process.argv[4] === 'map' ? 'map&y=2024' : `1&secs=${process.argv[4] ?? 20}`}${engine === 'webgl' ? '&gl=webgl' : ''}`)
+await page.waitForSelector('html[data-bench]', { timeout: 90000, state: 'attached' })
 console.log(await page.locator('html').getAttribute('data-bench'))
 await browser.close()

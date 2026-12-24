@@ -31,7 +31,7 @@
   {#key text}
     <span class="name" aria-hidden="true" style:font-size="{fitted.size}px">
       {#each fitted.lines as line, k (k)}
-        <span class="edge"><span in:rise|global={{ delay: 120 + k * 70 }} out:fall|global>{line}</span></span>
+        <span class="edge"><span in:rise|global={{ delay: 210 + k * 70 }} out:fall|global>{line}</span></span>
       {/each}
     </span>
   {/key}

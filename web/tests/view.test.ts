@@ -119,3 +119,19 @@ test('several turns of the wheel in a row aim at the same place as one', () => {
   expect(p.view.lon + place / p.view.zoom).toBeLessThan(place * 1.08)
   expect(p.view.lon + place / p.view.zoom).toBeGreaterThan(place * 0.92)
 })
+
+test('the camera counts as arrived soon after the flight, before its last invisible movement ends', () => {
+  const pilot = new Pilot({ lon: 105, lat: 16, u: 1, zoom: 1 })
+  pilot.fly({ lon: 64, lat: 41, u: 0.5, zoom: 1.3 })
+  let [arrived, still] = [0, 0]
+  for (let t = 0; t < 12 && !still; t += 1 / 60) {
+    pilot.step(1 / 60)
+    if (!arrived && pilot.arrived) {
+      arrived = t
+      expect(Math.abs(pilot.view.lon - 64)).toBeLessThan(0.02)
+    }
+    if (pilot.resting) still = t
+  }
+  expect(arrived).toBeGreaterThan(0)
+  expect(still - arrived).toBeGreaterThan(0.4)
+})

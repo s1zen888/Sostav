@@ -4,14 +4,14 @@ import { writable } from 'svelte/store'
 import { createRenderer, finisher, NoGraphicsError } from './engine/renderer'
 import { DESK, firstLevel, Governor, LOOKS, PHONE, TOP, type Level } from './engine/quality'
 import { createStage } from './engine/stage'
-import { fly } from './bench'
+import { fly, tour } from './bench'
 import { Library } from './data/library'
 import { loadMeta, type Meta } from './data/load'
 import { follow, fromQuery, START, Store, type State } from './state/state'
 import { gestures } from './view/gestures'
 import { damp, ease } from './world/motion'
 import App from './ui/App.svelte'
-import { World, type Ends, type Hit } from './world/world'
+import { HOME, World, type Ends, type Hit } from './world/world'
 
 const root = document.documentElement
 const holder = document.querySelector<HTMLElement>('#stage')!
@@ -152,7 +152,7 @@ async function boot(life: AbortController): Promise<void> {
   // Everything the flight will need is compiled now, so nothing stutters on the way.
   const finish = finisher(renderer, backend)
   const warmUp = async () => {
-    for (const at of mode === 'story' ? [1, 0.6, 0.3, 0, u] : [0]) {
+    const draw = async (at: number) => {
       place(at)
       await renderer.compileAsync(stage.scene, camera)
       alive()
@@ -160,6 +160,20 @@ async function boot(life: AbortController): Promise<void> {
       await finish()
       alive()
     }
+    if (mode === 'story') {
+      for (const at of [1, 0.6, 0.3, 0, u]) await draw(at)
+      return
+    }
+    world.rehearsing = true
+    const wanted = store.get()
+    if (wanted.country === null) {
+      // On the bare planet no country has been drawn yet, and the first one would stop the picture for a moment.
+      await world.show({ ...wanted, country: HOME }, true)
+      await draw(0)
+      await world.show(wanted, true)
+    }
+    await draw(0)
+    world.rehearsing = false
   }
   const time = async (at: number) => {
     const runs: number[] = []
@@ -188,13 +202,20 @@ async function boot(life: AbortController): Promise<void> {
       settle(level)
       await warmUp()
     }
-    governor.onChange = settle
+    governor.onChange = (level) => {
+      settle(level)
+      void world.fetchGrid(LOOKS[level]!.grid).catch(() => {}) // the old grid stays
+    }
   }
   root.dataset.level = String(governor.level)
-  Object.assign(window, { sostav: { show: place, render: () => world.lens.render(), renderer, world, store } })
+  Object.assign(window, { sostav: { show: place, render: () => world.lens.render(), renderer, world, store, governor } })
 
-  if (query.get('bench') === '1') {
-    root.dataset.bench = JSON.stringify({ level: governor.level, ...(await fly(renderer, backend, (at) => { place(at); world.lens.render() }, Number(query.get('secs')) || 20)) })
+  if (query.has('bench')) {
+    const seconds = Number(query.get('secs')) || 20
+    const result = query.get('bench') === 'map'
+      ? await tour(renderer, backend, world, library, meta)
+      : await fly(renderer, backend, (at) => { place(at); world.lens.render() }, seconds)
+    root.dataset.bench = JSON.stringify({ level: governor.level, ...result })
     root.dataset.ready = 'true'
     return
   }

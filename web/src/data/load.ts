@@ -1,3 +1,5 @@
+import { bytes as read, get } from './fetch'
+
 export const NO_COUNTRY = 0x3fff
 export const HAS_DATA = 0
 export const NO_DATA = 1
@@ -41,15 +43,9 @@ export interface Composition {
   of(country: number): number[]
 }
 
-async function get(path: string): Promise<Response> {
-  const res = await fetch(`./data/${path}`)
-  if (!res.ok) throw new Error(`Не загрузился файл ${path}: ${res.status}`)
-  return res
-}
+const bytes = (path: string) => read(`data/${path}`)
 
-const bytes = async (path: string) => (await get(path)).arrayBuffer()
-
-export const loadMeta = async (): Promise<Meta> => (await get('meta.json')).json()
+export const loadMeta = async (): Promise<Meta> => (await get('data/meta.json')).json()
 
 export async function loadComp(meta: Meta, direction: Direction, year: number): Promise<Composition> {
   if (!meta.years.includes(year)) throw new RangeError(`Нет данных за ${year} год`)

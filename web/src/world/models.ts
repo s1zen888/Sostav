@@ -1,6 +1,7 @@
 import { BufferAttribute, BufferGeometry, type Mesh } from 'three/webgpu'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
+import { bytes } from '../data/fetch'
 
 const byte = (v: number) => Math.round(Math.min(1, Math.max(0, v)) * 255)
 
@@ -30,7 +31,7 @@ function pack(src: BufferGeometry): BufferGeometry {
 const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
 
 async function read(file: string): Promise<Map<string, BufferGeometry>> {
-  const { scene } = await loader.loadAsync(`./models/${file}.glb`)
+  const { scene } = await loader.parseAsync(await bytes(`models/${file}.glb`), '')
   scene.updateMatrixWorld(true)
   const out = new Map<string, BufferGeometry>()
   scene.traverse((o) => {

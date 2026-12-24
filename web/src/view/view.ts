@@ -54,6 +54,12 @@ export class Pilot {
     return !this.held && !this.descent && [this.lon, this.lat, this.u, this.zoom].every((s) => s.resting)
   }
 
+  /** True as soon as what is left of the movement cannot be seen: the very end of a spring takes a second more. */
+  get arrived(): boolean {
+    const left: [Spring, number][] = [[this.lon, 0.015], [this.lat, 0.015], [this.u, 3e-4], [this.zoom, 1e-3]]
+    return !this.held && !this.descent && left.every(([s, least]) => Math.abs(s.value - s.target) < least && Math.abs(s.velocity) < least * 8)
+  }
+
   /** Places the view at once, for the story and for links. */
   set(to: Partial<View>): void {
     this.held = this.descent = null

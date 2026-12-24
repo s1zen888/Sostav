@@ -80,6 +80,9 @@ export class World {
   private look: Look = LOOKS[TOP]!
   private planet!: Planet
   private picker!: Picker
+  private waiting: Ground | null = null
+  /** While the page loads, everything throws a shadow, so that the card meets every program of the flight before it starts. */
+  rehearsing = false
   private target: number | null = null
   private telling = true
   /** 1 on the map, where a raised country leaves room for the words */
@@ -122,6 +125,7 @@ export class World {
     const ticket = ++this.ticket
     const target = this.index(state.country)
     const { library } = this.kit
+    this.swapGrid()
     if (atOnce) this.steer(target, true)
     else if (target !== this.target || this.telling) this.steer(target, false)
     this.telling = false
@@ -225,7 +229,7 @@ export class World {
     if (!moving && !this.dirty) return false
     this.dirty = false
     this.place(dt)
-    if (!this.flows.open || !this.pilot.resting || !this.lifted.resting) this.ends = null
+    if (!this.flows.open || !this.pilot.arrived || !this.lifted.resting) this.ends = null
     else this.ends ??= this.project()
     return true
   }
@@ -300,10 +304,22 @@ export class World {
 
   /** Rebuilds the planet on a coarser or finer grid. */
   async regrid(grid: 3 | 4): Promise<void> {
-    if (grid === this.ground.grid) return
+    await this.fetchGrid(grid)
+    this.swapGrid()
+  }
+
+  /** Fetches another grid; the planet changes to it with the next choice of the reader, when everything moves anyway. */
+  async fetchGrid(grid: 3 | 4): Promise<void> {
+    if (grid === (this.waiting ?? this.ground).grid) return
     const ground = await Ground.load(grid, this.kit.meta)
-    this.ground = ground
-    this.trade = trade(this.kit, ground, this.trade.comp, this.trade.direction, this.trade.year)
+    this.waiting = ground.grid === this.ground.grid ? null : ground
+  }
+
+  private swapGrid(): void {
+    if (!this.waiting) return
+    this.ground = this.waiting
+    this.waiting = null
+    this.trade = trade(this.kit, this.ground, this.trade.comp, this.trade.direction, this.trade.year)
     this.settlePlanet()
     for (const l of this.live) l.rig.take({ country: l.rig.country, slot: this.kit.meta.countries[l.rig.country]!.slot!, xy: l.xy }, this.goods(l.rig.country, l.xy))
     this.dirty = true
@@ -479,7 +495,10 @@ export class World {
     const size = Math.min(118, Math.max(7, s.focus * 0.62))
     const dir = new Vector3(-0.75, 0.78, 0.42).lerp(new Vector3(-0.86, 0.46, -0.34), late).normalize()
     const { sun } = stage
-    sun.castShadow = this.look.shadow > 0 && (this.look.planetShadow || u < 0.62)
+    // Taking the shadow away from the sun would compile every material anew, so from afar it is only faded out and not redrawn.
+    const shaded = this.look.planetShadow || u < 0.62 || this.rehearsing
+    sun.shadow.intensity = shaded ? 1 : 0
+    sun.shadow.autoUpdate = shaded
     sun.target.position.copy(s.target)
     sun.position.copy(s.target).addScaledVector(dir, 260)
     sun.target.updateMatrixWorld()

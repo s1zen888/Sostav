@@ -1,13 +1,17 @@
 import type { WebGPURenderer } from 'three/webgpu'
+import type { Library } from './data/library'
+import type { Meta } from './data/load'
 import { finisher, type Backend } from './engine/renderer'
+import { START } from './state/state'
+import type { World } from './world/world'
 
 export interface Result {
   gpu: string
   backend: Backend
   size: [number, number]
-  /** median and 95th percentile of the time a frame takes, ms, for the whole flight and by its parts */
+  /** median and 95th percentile of the time a frame takes, ms, for the whole way and by its parts (on the map also the longest) */
   all: [number, number]
-  parts: Record<string, [number, number]>
+  parts: Record<string, number[]>
   frames: number
   triangles: number
 }
@@ -60,5 +64,49 @@ export async function fly(renderer: WebGPURenderer, backend: Backend, draw: (u: 
     parts: { 'предмет': part(0, 0.15), 'отъезд': part(0.15, 0.5), 'перелёт': part(0.5, 0.7), 'планета': part(0.7, 1.01) },
     frames: gaps.length,
     triangles,
+  }
+}
+
+/** Goes around the map the way a reader does: six countries, all the years, goods on their way. */
+export async function tour(renderer: WebGPURenderer, backend: Backend, world: World, library: Library, meta: Meta): Promise<Result> {
+  const finish = finisher(renderer, backend)
+  await Promise.all(meta.years.map((y) => library.comp('sells', y))) // the network is not what is timed here
+  const times: Record<string, number[]> = {}
+  let triangles = 0
+  let clock = 0
+  const run = async (name: string, seconds: number) => {
+    let last = performance.now()
+    for (const end = last + seconds * 1000; last < end; ) {
+      await new Promise(requestAnimationFrame)
+      const from = performance.now()
+      const dt = Math.min(0.05, (from - last) / 1000)
+      last = from
+      world.step((clock += dt), dt)
+      world.lens.render()
+      await finish()
+      ;(times[name] ??= []).push(performance.now() - from)
+      triangles = Math.max(triangles, renderer.info.render.triangles)
+    }
+  }
+  const map = { ...START, mode: 'map' as const }
+  await world.show(map, true)
+  await run('разогрев', 1)
+  delete times['разогрев']
+  for (const country of ['UZB', 'VNM', 'CHL', 'RUS', 'DEU', 'USA']) {
+    void world.show({ ...map, country })
+    await run('перелёты между странами', 1.7)
+    await run('потоки', 1.6)
+  }
+  void world.show(map)
+  await run('возврат к планете', 1.6)
+  for (const year of meta.years) {
+    void world.show({ ...map, year }, false, true)
+    await run('годы на планете', 0.5)
+  }
+  return {
+    gpu: await gpuName(renderer, backend), backend, size: [renderer.domElement.width, renderer.domElement.height],
+    all: spread(Object.values(times).flat()),
+    parts: Object.fromEntries(Object.entries(times).map(([k, v]) => [k, [...spread(v), Math.round(Math.max(...v) * 10) / 10]])),
+    frames: Object.values(times).flat().length, triangles,
   }
 }
