@@ -83,6 +83,14 @@ export class Page {
     this.facts = facts
     this.year = 0
     for (const name of ['places', 'hurt', 'of'] as const) this.put(name, facts[name])
+    this.date(START.year)
+  }
+
+  private date(year: number): void {
+    if (!this.facts || year === this.year) return
+    const { good, part } = this.facts.vietnam((this.year = year))
+    this.put('year', year)
+    this.put('good', `${good}, ${part}`)
   }
 
   /** Moves the words to their place; true at the end, where the story is the map already. */
@@ -92,16 +100,13 @@ export class Page {
       line.style.setProperty('--out', String(cue.out ? part(p, cue.out) : 0))
       line.classList.toggle('off', shown(cue, p) <= 0)
     }
-    if (this.facts && year !== this.year) {
-      const { good, part } = this.facts.vietnam((this.year = year))
-      this.put('year', year)
-      this.put('good', `${good}, ${part}`)
-    }
+    this.date(year)
     const end = part(p, SOURCES)
     this.sources.style.opacity = String(end)
     this.sources.inert = this.way.inert = end < 1
     const html = document.documentElement
     html.toggleAttribute('data-end', end === 1)
+    html.style.setProperty('--begun', String(part(p, [0.75, 1])))
     html.style.setProperty('--dusk', String(1 - part(p / FLIGHT, [0.36, 0.5])))
     return end === 1
   }

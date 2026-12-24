@@ -21,7 +21,8 @@ const row = (meta: Meta, iso3: string) => meta.countries.findIndex((c) => c.iso3
 
 export function factsOf(meta: Meta, sells: (year: number) => Composition, japan: Partners, outcome: Outcome): Facts {
   const [vietnam, china] = [row(meta, 'VNM'), row(meta, 'CHN')]
-  const asked = meta.countries.slice(0, meta.traders).flatMap((c, n) => (n !== china && (c.pop ?? 0) >= LARGE ? [n] : []))
+  // A country of the past has no place on the map: it is not asked.
+  const asked = meta.countries.slice(0, meta.traders).flatMap((c, n) => (n !== china && c.slot && (c.pop ?? 0) >= LARGE ? [n] : []))
   return {
     vietnam: (year) => {
       const { group, part } = mainGood(sells(year).of(vietnam), meta)!

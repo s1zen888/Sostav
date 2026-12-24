@@ -243,8 +243,12 @@ export class World {
       this.change(next, hurried, atOnce)
     } else if ((atOnce || !what) && (early?.outcome ?? null) !== (this.trade.loss?.outcome ?? null)) this.change(pierced(this.trade, this.ground, early ?? null), hurried, atOnce)
     const settled = performance.now() + (same ? 0 : BEFORE_HOLES * 1000)
-    // A country of the story may still show a year of its own.
-    for (const l of this.live) l.own = null
+    // A country of the story may still show a year of its own, or have goods that stand out.
+    for (const l of this.live) {
+      l.own = null
+      if (atOnce) l.rig.out.set(0)
+      else l.rig.out.to(0, 0.5)
+    }
     this.renew(hurried, atOnce)
     this.choose([{ country: target, xy }, { country: versus, xy: other }], atOnce)
     const mine = this.live.find((l) => l.rig.country === target)
@@ -289,6 +293,7 @@ export class World {
       const before = l.renewed
       const goods = this.goods(l)
       l.rig.change({ ...goods, renewed: fresh(l.renewed, before) }, atOnce ? this.now - 100 : this.now, hurried ? HURRIED : LONGEST_DELAY)
+      if (this.telling) this.turned = this.now // years that follow one another have no time for a long wave
       this.dirty = true
     }
   }

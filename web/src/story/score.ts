@@ -67,12 +67,13 @@ const backToChina = track([[12.4, 0], [13.4, 1]])
 const now: Goods = { year: START.year, direction: START.direction, what: null }
 
 /** Thirty years of Vietnam. */
-const yearAt = (p: number): number => (p < 6.9 || p >= 9.1 ? START.year : FIRST_YEAR + Math.min(29, Math.max(0, Math.floor(((p - 7.7) / 1.4) * 30))))
+const yearAt = (p: number): number => (p < 6.6 || p >= 9.1 ? START.year : FIRST_YEAR + Math.min(29, Math.max(0, Math.floor(((p - 7.7) / 1.4) * 30))))
 
 /** The planet is out of sight while the years of Vietnam go by, so it waits at the first of them. */
 function goodsAt(p: number): Goods {
-  if (p < 6.9 || p >= SCENES[6]!.from) return now
-  if (p < 10.2) return { ...now, year: FIRST_YEAR }
+  if (p < 6.6 || p >= SCENES[6]!.from) return now
+  if (p < 9.1) return { ...now, year: FIRST_YEAR }
+  if (p < 10.2) return now
   return { ...now, direction: 'buys', what: p < SCENES[5]!.from ? null : { who: 'CHN' } }
 }
 

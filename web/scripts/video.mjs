@@ -1,6 +1,5 @@
-// Films a visit to the map: the world without China, how much the other suppliers can deliver, Vietnam without China, then
-// Uzbekistan beside Kazakhstan, 1995–2024. Every frame is drawn in its own time, however long it takes, so the film runs at
-// an even 60 fps on any card. The pointer is drawn for the film only.
+// Films the whole story, from the first barrel to the map, and the first thing a visitor does there. Every frame is drawn in its
+// own time, however long it takes, so the film runs at an even 60 fps on any card. The pointer is drawn for the film only.
 // Usage: node scripts/video.mjs <out.mp4> [WxH] [one frame of how many, for a quick look]
 import { spawn } from 'node:child_process'
 import { chromium } from '@playwright/test'
@@ -8,14 +7,14 @@ import { chromium } from '@playwright/test'
 const [out, size = '1920x1080', every = '1'] = process.argv.slice(2)
 const [width, height] = size.split('x').map(Number)
 const STEP = 16 // ms, the length of a frame for the page
-const SECONDS = 40
+const SECONDS = 66
 const film = spawn('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'image2pipe', '-framerate', String(60 / every), '-c:v', 'mjpeg', '-i', '-', '-c:v', 'libx264', '-crf', '21', '-preset', 'fast', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', out], { stdio: ['pipe', 'inherit', 'inherit'] })
 const browser = await chromium.launch({ channel: 'msedge', args: ['--enable-unsafe-webgpu', '--enable-gpu', '--use-angle=d3d11', '--ignore-gpu-blocklist'] })
 const page = await browser.newPage({ viewport: { width, height } })
 page.on('pageerror', (e) => { console.log('pageerror', e.stack?.slice(0, 900)); process.exit(1) })
 await page.clock.install()
-await page.goto('http://127.0.0.1:5190/?q=3&y=2024')
-await page.waitForSelector('html[data-ready][data-fine]', { timeout: 25000, state: 'attached' })
+await page.goto('http://127.0.0.1:5190/?q=3')
+await page.waitForSelector('html[data-ready][data-fine][data-supplied]', { timeout: 25000, state: 'attached' })
 await page.waitForTimeout(1500)
 await page.clock.pauseAt(new Date(Date.now() + 1000))
 await page.evaluate(() => {
@@ -90,66 +89,18 @@ async function choose(end, iso3) {
   await press()
 }
 
-const button = (name) => page.getByRole('button', { name, exact: true })
-/** Types a name into the open list, letter by letter, and takes the first country. */
-async function type(end, text) {
-  for (const letter of text) {
-    await page.keyboard.type(letter)
-    await until(clock + 0.14)
-  }
-  await until(end)
-  await page.keyboard.press('Enter')
-}
-/** Frames go by while the other thread reckons, so its answers are waited for in real time. */
-const answered = async () => {
-  for (let k = 0; k < 12; k++) {
-    await page.waitForTimeout(35)
-    await frame()
-  }
-}
-
-await until(1.4)
-await glide(2, await middle(button('Что если…')))
-await press()
-await until(2.6)
-await type(4, 'кита')
-await answered()
-await until(9)
-const spare = await page.getByRole('slider', { name: "Замена от других" }).boundingBox()
-const [left, wide, level] = [spare.x + 7, spare.width - 14, spare.y + spare.height / 2]
-await glide(9.8, [left + wide * 0.2, level])
-await page.mouse.down()
-await until(12.2, (t) => mouse(left + wide * (0.2 + 0.8 * soft(t)), level))
-await until(13)
-await until(14.6, (t) => mouse(left + wide * (1 - 0.8 * soft(t)), level))
-await page.mouse.up()
-await answered()
-await until(15.4)
-await choose(16.1, 'VNM')
-await until(20.5)
-await glide(21.1, await middle(button('Закрыть')))
-await press()
-await until(22)
-await glide(22.5, await middle(button('Вся планета')))
-await press()
-await until(24)
-await choose(24.6, 'UZB')
-await until(27)
-await glide(27.5, await middle(button('Сравнить с…')))
-await press()
-await until(28)
-await type(29.2, 'каза')
-await until(30.8)
-await glide(31.3, await middle(button('Продаёт')))
-await press()
-await until(33)
-const years = await page.getByRole('slider').boundingBox()
-await glide(33.5, [years.x + years.width - 12, years.y + years.height / 2])
-await page.mouse.down()
-await until(34.7, (t) => mouse(years.x + years.width - 12 - (years.width - 24) * soft(t), years.y + years.height / 2))
-await until(35)
-await until(39.4, (t) => mouse(years.x + 12 + (years.width - 24) * t, years.y + years.height / 2))
-await page.mouse.up()
+/** Seconds of the film and the place in the story the reader has scrolled to; the page itself makes the way soft. */
+const WAY = [[0, 0], [2.6, 0], [4, 0.45], [9, 2.95], [11.2, 3.15], [16, 6], [17.6, 6.1], [21, 7.6], [22.4, 7.7], [30.5, 9.15], [32, 9.5], [38, 11.45], [40.6, 11.6], [42.2, 12.5], [45.5, 13.9], [48, 14.2], [50.5, 16], [52, 16]]
+await until(WAY.at(-1)[0], () => {
+  const k = WAY.findIndex(([t]) => t > clock)
+  const [[t0, p0], [t1, p1]] = [WAY[k - 1], WAY[k]]
+  const p = p0 + ((p1 - p0) * (clock - t0)) / (t1 - t0)
+  return page.evaluate((p) => scrollTo(0, ((document.querySelector('#story').offsetHeight - document.querySelector('#stage').offsetHeight) * p) / 16), p)
+})
+await glide(52.8, [width * 0.8, height * 0.62])
+await drag(54.4, width * 0.13, -height * 0.02)
+await until(55.6)
+await choose(56.6, 'IND')
 await until(SECONDS)
 film.stdin.end()
 await new Promise((r) => film.once('close', r))

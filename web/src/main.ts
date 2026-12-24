@@ -118,7 +118,7 @@ async function boot(life: AbortController): Promise<void> {
       rest = given
       page?.fill(told(rest))
       root.dataset.supplied = 'true'
-      if (still === null) goal = read()
+      goal = still ?? read()
     } catch {
       if (!life.signal.aborted && mode === 'story') trouble.set(true)
     } finally {
@@ -139,8 +139,8 @@ async function boot(life: AbortController): Promise<void> {
   /** The reader has asked the system for less motion: the story is a row of still pictures. */
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
   const read = () => {
-    const at = Math.min(rest ? LENGTH : FLIGHT, share() * LENGTH)
-    return calm ? stillAt(at) : at
+    const at = share() * LENGTH
+    return Math.min(rest ? LENGTH : FLIGHT, calm ? stillAt(at) : at)
   }
   if (mode === 'story' && still !== null && still > FLIGHT) await provide()
   let goal = still === null ? read() : Math.min(rest ? LENGTH : FLIGHT, still)
@@ -187,11 +187,11 @@ async function boot(life: AbortController): Promise<void> {
     root.dataset.cut = ''
     setTimeout(() => {
       cutting = false
+      delete root.dataset.cut // the map must not stay hidden either
       if (life.signal.aborted || mode !== 'story') return
       p = goal
       place(p)
       stale = true
-      delete root.dataset.cut
     }, 200)
   }
   // Everything the flight will need is compiled now, so nothing stutters on the way.

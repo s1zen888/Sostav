@@ -14,7 +14,7 @@ interface Hook {
       flows: { uTime: { value: number }; still: boolean; level: { value: number; resting: boolean }; cut: { resting: boolean } }
       ground: { cells: { country: ArrayLike<number> } }
       planet: { turnover: { end: number } }
-      live: { own: { year: number; direction: string } | null; rig: { country: number; items: { raised: object }[]; turnover: { to: Uint8Array; end: number }; out: { resting: boolean } } }[]
+      live: { own: { year: number; direction: string } | null; rig: { country: number; items: { raised: object }[]; turnover: { to: Uint8Array; end: number }; out: { resting: boolean; value: number } } }[]
       kit: { meta: { countries: { iso3: string }[] } }
     }
   }
@@ -367,6 +367,51 @@ test('less motion: seven still pictures', async ({ browser }) => {
   }
   expect(seen.map((v) => Number(v.split(',')[0]))).toEqual([0.4, 2.95, 6, 7.65, 9.3, 11.5, 14, 16])
   await context.close()
+})
+
+test('less motion: opened again in scene four', async ({ browser }) => {
+  const context = await browser.newContext({ reducedMotion: 'reduce', viewport: { width: 1280, height: 720 } })
+  const page = await context.newPage()
+  await open(page)
+  await supplied(page)
+  await scroll(page, 7)
+  await expect.poll(() => place(page)).toBe(7.65)
+  await page.reload()
+  await supplied(page)
+  await expect.poll(() => place(page), { timeout: 10_000 }).toBe(7.65)
+  await context.close()
+})
+
+test('less motion: to the map while one picture gives way to another', async ({ browser }) => {
+  const context = await browser.newContext({ reducedMotion: 'reduce', viewport: { width: 1280, height: 720 } })
+  const page = await context.newPage()
+  await open(page)
+  await supplied(page)
+  await page.evaluate(() => {
+    scrollTo(0, document.querySelector<HTMLElement>('#story')!.offsetHeight / 2)
+    return new Promise<void>((done) => {
+      const wait = () => (document.documentElement.dataset.cut === undefined ? requestAnimationFrame(wait) : (window.sostav.store.set({ mode: 'map' }), done()))
+      wait()
+    })
+  })
+  await page.waitForTimeout(1500)
+  await expect(page.locator('html')).toHaveAttribute('data-mode', 'map')
+  await expect(page.locator('html')).not.toHaveAttribute('data-cut')
+  await context.close()
+})
+
+test('Japan chosen while its goods from Vietnam stand out', async ({ page }) => {
+  await open(page, 'q=3')
+  await supplied(page)
+  await scroll(page, 11.6)
+  await rest(page, 11.6)
+  await page.evaluate(() => window.sostav.store.set({ mode: 'map', country: 'JPN' }))
+  await page.waitForTimeout(3000)
+  const seen = await page.evaluate(() => {
+    const { live, kit } = window.sostav.world
+    return live.map(({ rig, own }) => [kit.meta.countries[rig.country]!.iso3, rig.out.value, own])
+  })
+  expect(seen).toEqual([['JPN', 0, null]])
 })
 
 test('five times there and back take no more memory', async ({ page }) => {
