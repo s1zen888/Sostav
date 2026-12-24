@@ -63,9 +63,13 @@ let losses = 0
 /** What the reader has chosen; it outlives a lost graphics card. */
 let known: Promise<Known> | null = null
 interface Known { meta: Meta; store: Store; library: Library }
+/** Milliseconds a pointer has to stay on something. */
+const STAY = 110
 /** What lies under the pointer, and how much of the land lies under the words. */
 const hit = writable<Hit | null>(null)
 const crowded = writable(0)
+/** Something the reader has asked for did not load. */
+const trouble = writable(false)
 /** Where the partners of the raised country get their names. */
 const ends = writable<Ends | null>(null)
 
@@ -74,7 +78,7 @@ async function choice(): Promise<Known> {
   const store = new Store(fromQuery(location.search, meta))
   follow(store, meta, window)
   const library = new Library(meta)
-  mount(App, { target: document.querySelector('#ui')!, props: { meta, store, library, hit, crowded, ends } })
+  mount(App, { target: document.querySelector('#ui')!, props: { meta, store, library, hit, crowded, ends, trouble } })
   return { meta, store, library }
 }
 
@@ -224,23 +228,45 @@ async function boot(life: AbortController): Promise<void> {
 
   // The other close-ups arrive while the reader looks at the first one, and are compiled before they are shown.
   let changed = -Infinity
+  let pointer: [number, number] | null = null
+  /** the pointer is a place a finger has tapped, not a mouse */
+  let tapped = false
+  let chose = { x: 0, y: 0, when: -Infinity }
+  let turns = 0
   const turn = async (was: State) => {
+    const mine = ++turns
     const now = store.get()
+    trouble.set(false)
+    if (now.country !== was.country && tapped) pointer = null // what the finger was on is not there any more
     // Years that follow one another quickly have no time for a long wave.
     const hurried = now.year !== was.year && performance.now() - changed < 900
     if (now.year !== was.year) changed = performance.now()
     if (now.mode === 'map') {
       mode = 'map'
       root.dataset.mode = mode
-      await world.show(now, false, hurried)
+      try {
+        await world.show(now, false, hurried)
+      } catch (err) {
+        if (mine === turns) trouble.set(true)
+        throw err
+      }
       return
     }
     // Between the map and the first picture of the story lies half a planet, so this is a cut through the colour of the water.
     root.dataset.cut = ''
     await new Promise((r) => setTimeout(r, 260))
     const back = () => life.signal.aborted || store.get().mode === 'map'
-    if (!back()) await world.openStory()
-    delete root.dataset.cut
+    try {
+      if (!back()) await world.openStory()
+    } catch {
+      // The story needs files that did not come: the reader stays where they were.
+      if (!back()) {
+        store.set({ ...was, mode: 'map' })
+        trouble.set(true)
+      }
+    } finally {
+      delete root.dataset.cut
+    }
     if (back()) return
     mode = 'story'
     root.dataset.mode = mode
@@ -252,17 +278,21 @@ async function boot(life: AbortController): Promise<void> {
   life.signal.addEventListener('abort', store.subscribe((_, was) => void turn(was).catch(() => {})))
   for (const sign of ['pointermove', 'pointerdown', 'wheel', 'keydown'] as const) addEventListener(sign, () => world.wake(), { passive: true, signal: life.signal })
   if (store.get() !== first) void turn(first).catch(() => {}) // the reader did not wait for the scene
-  let pointer: [number, number] | null = null
   let under = ''
-  /** Tells the words what the pointer is on. */
+  let settling: ReturnType<typeof setTimeout> | undefined
+  life.signal.addEventListener('abort', () => clearTimeout(settling))
+  /** Tells the words and the goods what the pointer is on. One on its way to somewhere else says nothing, only what it stays on counts. */
   const point = () => {
     const now = mode === 'map' && pointer ? world.hit(...pointer) : null
     const key = JSON.stringify(now)
     if (key === under) return
     under = key
-    world.focus(now?.kind === 'item' ? now.group : null)
-    world.touch()
-    hit.set(now)
+    clearTimeout(settling)
+    settling = setTimeout(() => {
+      world.focus(now?.kind === 'item' ? now.group : null)
+      world.touch()
+      hit.set(now)
+    }, STAY)
   }
   gestures(holder, {
     drag: (dx, dy) => {
@@ -272,14 +302,22 @@ async function boot(life: AbortController): Promise<void> {
     release: () => world.pilot.release(),
     zoom: (factor, x, y) => world.zoom(factor, x, y),
     tap: (x, y) => {
+      // The second press of a double click means the same as the first, though the planet has already turned.
+      if (performance.now() - chose.when < 500 && Math.hypot(x - chose.x, y - chose.y) < 24) return
       const at = world.hit(x, y)
-      if (at?.kind === 'land' && at.country !== null) store.set({ mode: 'map', country: meta.countries[at.country]!.iso3 })
-      else if (at?.kind === 'item') pointer = [x, y] // a finger has no hover
-      else if (!at && mode === 'map') store.set({ country: null })
+      const country = at?.kind === 'land' && at.country !== null ? meta.countries[at.country]! : null
+      if (country?.slot) {
+        chose = { x, y, when: performance.now() }
+        store.set({ mode: 'map', country: country.iso3 })
+      } else if (at) {
+        pointer = [x, y] // a finger has no hover
+        tapped = true
+      } else if (mode === 'map' && world.still) store.set({ country: null })
       stale = true
     },
     hover: (x: number | null, y?: number) => {
       pointer = x === null ? null : [x, y!]
+      tapped = false
       stale = true
     },
     ready: (kind) => mode === 'map' || (kind === 'press' && u > 0.985),

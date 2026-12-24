@@ -102,3 +102,22 @@ test('going from country to country creates nothing new', async () => {
   }
   expect(c.object.children).toHaveLength(before)
 })
+
+test('the group under the pointer lifts off softly, not with a jerk', async () => {
+  const c = rig()
+  const now = await goods('RUS', 'sells', 2024)
+  c.take(now.place, now.goods)
+  const height = () => {
+    c.update(0.5, new Vector3(0, 0, 400), 42, 0, 1 / 60)
+    const m = (c.object.children[c.focus ?? 0] as unknown as { instanceMatrix: { array: Float32Array } }).instanceMatrix.array
+    return Math.hypot(m[12]!, m[13]!, m[14]!)
+  }
+  const group = now.goods.items[0]!
+  c.focus = group
+  const at = Array.from({ length: 60 }, height)
+  const steps = at.slice(1).map((v, k) => Math.abs(v - at[k]!))
+  expect(Math.max(...steps)).toBeGreaterThan(0)
+  expect(steps[0]).toBeLessThan(Math.max(...steps) * 0.8)
+  expect(steps.at(-1)).toBeLessThan(1e-3)
+  expect(c.busy(0)).toBe(false)
+})

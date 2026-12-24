@@ -5,6 +5,7 @@ import { globeTurn, R, RAISED_ALTITUDE, RAISED_HALF, raise, waveUp } from './glo
 import { ease } from './motion'
 import { goodsMaterial } from './surface'
 import { Turnover } from './turnover'
+import { Spring } from '../view/spring'
 
 /** A country is always a thousand items, each one a thousandth of its trade. */
 export const ITEMS = 1000
@@ -72,6 +73,9 @@ const shortest = (a: number) => wrap(a, Math.PI / 3)
  * top of the planet (y up); the object itself carries the turn that puts it in its geographic place. The buffers
  * belong to the object, not to the country, so going from country to country takes no memory on the graphics card.
  */
+/** Seconds in which the group under the pointer comes up. */
+const LIFT = 0.45
+
 export class Country {
   readonly object = new Group()
   readonly turnover = new Turnover(new Uint8Array(ITEMS).fill(EMPTY))
@@ -85,7 +89,7 @@ export class Country {
 
   private readonly fields: Field[]
   private readonly slab: InstancedMesh
-  private readonly risen: Float32Array
+  private readonly risen: Spring[]
   private readonly axis = new Vector3()
   /** cells per item where there are more cells than items, otherwise 1 */
   private cover = 1
@@ -96,7 +100,7 @@ export class Country {
     this.fields = shapes.map((s) => ({ far: this.make(s, false, true) }))
     this.slab = this.make(tile, true, false)
     this.slab.count = ITEMS
-    this.risen = new Float32Array(shapes.length)
+    this.risen = shapes.map(() => new Spring(0))
   }
 
   /** Puts a country in place of the one before, without any movement. */
@@ -119,7 +123,7 @@ export class Country {
     })
     this.turnover.settle(goods.items)
     this.focus = null
-    this.risen.fill(0)
+    this.risen.forEach((r) => r.set(0))
     this.settleIn(goods)
   }
 
@@ -148,7 +152,7 @@ export class Country {
 
   /** True while the goods change or a group rises, that is while a still camera needs new frames. */
   busy(now: number): boolean {
-    return now < this.turnover.end || this.risen.some((r, g) => Math.abs(r - (g === this.focus ? 1 : 0)) > 0.002)
+    return now < this.turnover.end || this.risen.some((r, g) => !r.resting || r.target !== (g === this.focus ? 1 : 0))
   }
 
   /**
@@ -162,7 +166,10 @@ export class Country {
     const { amount } = raise(u)
     const down = 1 - amount
     if (this.later && (amount === 1 || amount === 0)) this.settleIn(this.later)
-    for (let g = 0; g < this.risen.length; g++) this.risen[g] = (g === this.focus ? 1 : 0) + (this.risen[g]! - (g === this.focus ? 1 : 0)) * Math.exp(-14 * dt)
+    this.risen.forEach((r, g) => {
+      r.to(g === this.focus ? 1 : 0, LIFT)
+      r.step(dt)
+    })
 
     const [pos, foot, up, east, south, scale] = [0, 1, 2, 3, 4, 5].map(() => new Vector3()) as [Vector3, Vector3, Vector3, Vector3, Vector3, Vector3]
     const [m, basis, turn, spin, tilt] = [new Matrix4(), new Matrix4(), new Quaternion(), new Quaternion(), new Quaternion()]
@@ -201,7 +208,7 @@ export class Country {
         pos.addScaledVector(up, -(1 - whole) * radius)
         size = radius * (0.3 + 0.7 * whole) * Math.min(1, whole * 12)
       }
-      pos.addScaledVector(up, this.risen[group]! * this.itemRadius * 1.5 * (1 - k))
+      pos.addScaledVector(up, this.risen[group]!.value * this.itemRadius * 1.5 * (1 - k))
       const close = pos.distanceTo(eye) < nearLimit * radius
       if (close && !f.near) this.wanted.add(group)
       const mesh = close && f.near ? f.near : f.far

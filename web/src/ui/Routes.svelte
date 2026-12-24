@@ -8,17 +8,17 @@
 
   let { meta, ends, choose }: { meta: Meta; ends: Readable<Ends | null>; choose: (iso3: string) => void } = $props()
 
-  let place: HTMLElement
+  let place = $state<HTMLElement>()
   const pen = new OffscreenCanvas(1, 1).getContext('2d')
   const box = (selector: string) => document.querySelector(selector)?.getBoundingClientRect()
 
   /** Every label gets a place of its own, the largest partners first; one that finds none is left out. */
   const shown = $derived.by(() => {
-    if (!$ends || !pen) return []
+    if (!$ends || !pen || !place) return []
     const { fontSize, fontFamily } = getComputedStyle(place)
     const em = parseFloat(fontSize)
     pen.font = `600 ${fontSize} ${fontFamily}`
-    const [header, about, footer] = [box('.ui header'), box('.ui .about'), box('.ui footer')]
+    const [header, footer] = [box('.ui header'), box('.ui footer')]
     const free = { left: em, right: innerWidth - em, top: (header?.bottom ?? 0) + em * 0.5, bottom: (footer?.top ?? innerHeight) - em * 0.5 }
     // An end a little outside is named at the edge, one far outside is not.
     const near = (v: number, from: number, to: number) => v > from - em * 6 && v < to + em * 6
@@ -27,7 +27,7 @@
       .map((e) => ({ ...e, y: Math.min(free.bottom - em * 2, Math.max(free.top + em * 2, e.y)) }))
     const texts = seen.map((e) => ({ iso3: meta.countries[e.who]!.iso3, name: nameOf(meta.countries[e.who]!), part: share(e.share) }))
     const wanted = seen.map((e, k) => ({ ...e, width: pen.measureText(`${texts[k]!.name} ${texts[k]!.part}`).width + em * 0.4 }))
-    const words = about ? [{ left: about.left, top: about.top - em, right: about.right, bottom: about.bottom + em }] : []
+    const words = [box('.ui .about h2'), box('.ui .about')].flatMap((b) => (b ? [{ left: b.left, top: b.top - em, right: b.right, bottom: b.bottom + em }] : []))
     return labels(wanted, em * 1.35, free, words, $ends.busy, $ends.radius).flatMap((p, k) => (p ? [{ ...p, ...texts[k]! }] : []))
   })
 </script>

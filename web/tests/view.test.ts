@@ -135,3 +135,41 @@ test('the camera counts as arrived soon after the flight, before its last invisi
   expect(arrived).toBeGreaterThan(0)
   expect(still - arrived).toBeGreaterThan(0.4)
 })
+
+/** India from the planet, a quarter of a second after the click. */
+function flying(): Pilot {
+  const p = new Pilot({ lon: 18, lat: 0, u: 1, zoom: 1 })
+  p.fly({ lon: 82.4, lat: 21.9, u: 0.5, zoom: 1.2 })
+  p.hold({ lon: 82.4, lat: 21.9, reach: 13 })
+  for (let t = 0; t < 0.25; t += 1 / 60) p.step(1 / 60)
+  return p
+}
+
+test('a hand that catches the camera in flight does not make it jump, and it still comes home', () => {
+  const p = flying()
+  const before = p.view.lon
+  p.drag(1, 0)
+  expect(p.view.lon - before).toBeCloseTo(1, 3)
+  p.step(1 / 60)
+  p.release()
+  let last = p.view.lon
+  for (let k = 0; k < 480; k++) {
+    p.step(1 / 60)
+    expect(Math.abs(p.view.lon - last)).toBeLessThan(4)
+    last = p.view.lon
+    expect(last).toBeLessThan(82.4 + 15)
+  }
+  expect(Math.abs(p.view.lon - 82.4)).toBeLessThan(14.1)
+})
+
+test('the wheel in flight changes the closeness only', () => {
+  const p = flying()
+  for (let k = 0; k < 10; k++) {
+    p.closer(1.02, [-9, 4])
+    p.step(1 / 60)
+  }
+  for (let k = 0; k < 480; k++) p.step(1 / 60)
+  expect(p.view.lon).toBeCloseTo(82.4, 2)
+  expect(p.view.lat).toBeCloseTo(21.9, 2)
+  expect(p.view.zoom).toBeGreaterThan(1.3)
+})

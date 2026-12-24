@@ -27,7 +27,7 @@ test('a press that hardly moves is a tap, a longer one is a drag', () => {
   send('pointermove', { clientX: 130, clientY: 95 })
   send('pointerup', { clientX: 130, clientY: 95 })
   expect(on.tap).toHaveBeenCalledOnce()
-  expect(on.drag.mock.calls).toEqual([[10, 0], [20, -5]])
+  expect(on.drag.mock.calls).toEqual([[4, 0], [20, -5]]) // the first six pixels decided that it is a drag, the planet does not leap over them
   expect(on.release).toHaveBeenCalledOnce()
 })
 
@@ -81,4 +81,16 @@ test('a cancelled touch lets go and does not tap', () => {
   expect(on.tap).not.toHaveBeenCalled()
   send('pointermove', { clientX: 50 })
   expect(on.drag).not.toHaveBeenCalled()
+})
+
+test('a finger that has tapped leaves the page, and what it chose stays named', () => {
+  const { on, send } = setup()
+  const touch = { pointerType: 'touch', clientX: 50, clientY: 60 }
+  send('pointerdown', touch)
+  send('pointerup', touch)
+  send('pointerleave', touch)
+  expect(on.tap).toHaveBeenCalledExactlyOnceWith(50, 60)
+  expect(on.hover).not.toHaveBeenCalled()
+  send('pointerleave', {})
+  expect(on.hover).toHaveBeenCalledExactlyOnceWith(null)
 })

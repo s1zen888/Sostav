@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { cubicIn, cubicOut } from 'svelte/easing'
+  import { untrack } from 'svelte'
   import { fitName } from './words'
 
   let { text }: { text: string } = $props()
@@ -16,30 +16,48 @@
     return pen.measureText(s).width / 100
   }
   const tall = $derived(width > 0 && height > innerWidth)
-  const fitted = $derived.by(() => {
+  const fit = (words: string) => {
     void font
-    return fitName(text, measure, { width: Math.max(1, width) * 0.98, height: height * (tall ? 0.13 : 0.34), largest: height * (tall ? 0.1 : 0.21) })
+    return fitName(words, measure, { width: Math.max(1, width) * 0.98, height: height * (tall ? 0.13 : 0.34), largest: height * (tall ? 0.1 : 0.21) })
+  }
+
+  // Words slide behind an edge, as the headline of the story does. The one before leaves first, and a name that has
+  // not come in yet when the next one is wanted is never seen.
+  const WAIT = 220
+  const LEAVING = 250
+  interface One { id: number; text: string; born: number; leaving: boolean }
+  // svelte-ignore state_referenced_locally
+  let names: One[] = $state.raw([{ id: 0, text, born: performance.now(), leaving: false }])
+  $effect.pre(() => {
+    const next = text
+    untrack(() => {
+      const last = names.at(-1)!
+      if (last.text === next) return
+      const now = performance.now()
+      const id = last.id + 1
+      names = [...names.filter((n) => n.leaving || now - n.born > WAIT).map((n) => ({ ...n, leaving: true })), { id, text: next, born: now, leaving: false }]
+      setTimeout(() => (names = names.filter((n) => !n.leaving || n.id >= id)), LEAVING)
+    })
   })
-  // Words slide behind an edge, as the headline of the story does.
-  const rise = (_: Element, { delay = 0 }) => ({ delay, duration: 620, easing: cubicOut, css: (t: number) => `translate: 0 ${(1 - t) * 112}%` })
-  const fall = (_: Element) => ({ duration: 260, easing: cubicIn, css: (t: number) => `translate: 0 ${(t - 1) * 112}%` })
 </script>
 
 <svelte:window onresize={() => (height = innerHeight)} />
 
 <h2 bind:clientWidth={width} aria-label={text}>
-  {#key text}
-    <span class="name" aria-hidden="true" style:font-size="{fitted.size}px">
-      {#each fitted.lines as line, k (k)}
-        <span class="edge"><span in:rise|global={{ delay: 210 + k * 70 }} out:fall|global>{line}</span></span>
+  {#each names.map((n) => ({ ...n, ...fit(n.text) })) as n (n.id)}
+    <span class={['name', n.leaving && 'leaving']} aria-hidden="true" style:font-size="{n.size}px" style:--wait="{WAIT}ms" style:--leaving="{LEAVING - 20}ms">
+      {#each n.lines as line, k (k)}
+        <span class="edge"><span style:--k={k}>{line}</span></span>
       {/each}
     </span>
-  {/key}
+  {/each}
 </h2>
 
 <style>
   h2 { display: grid; margin: 0; font: 800 1em / 0.84 'Sofia Sans Extra Condensed', sans-serif; letter-spacing: -0.008em; white-space: nowrap; }
   .name { grid-area: 1 / 1; align-self: end; display: flex; flex-direction: column; } /* a column, because margins of blocks would merge */
   .edge { display: block; overflow: clip; padding: 0.12em 0.05em 0.1em 0; margin-block: -0.11em; }
-  .edge > span { display: block; }
+  .edge > span { display: block; transition: translate 0.62s cubic-bezier(0.3, 0.05, 0.1, 1) calc(var(--wait) + var(--k) * 70ms); }
+  @starting-style { .edge > span { translate: 0 112%; } }
+  .leaving .edge > span { translate: 0 -112%; transition: translate var(--leaving) cubic-bezier(0.5, 0, 0.9, 0.6); }
 </style>

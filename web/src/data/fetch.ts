@@ -9,6 +9,13 @@ export async function get(path: string): Promise<Response> {
 }
 
 export async function bytes(path: string): Promise<ArrayBuffer> {
-  const res = await get(path)
-  return PACKED ? new Response(res.body!.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer() : res.arrayBuffer()
+  const raw = await (await get(path)).arrayBuffer()
+  return PACKED ? unpack(raw) : raw
+}
+
+/** A cache may still hold the plain file of the version before; packed ones begin with 1f 8b. */
+export async function unpack(raw: ArrayBuffer): Promise<ArrayBuffer> {
+  const [a, b] = new Uint8Array(raw)
+  if (a !== 0x1f || b !== 0x8b) return raw
+  return new Response(new Response(raw).body!.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
 }

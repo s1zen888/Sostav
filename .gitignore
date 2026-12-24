@@ -9,7 +9,7 @@ __pycache__/
 test-results/
 playwright-report/
 .omc/
-reports/shot/*.mp4
+reports/**/*.mp4
 
 # Working notes, kept on this computer only
 /журнал.md

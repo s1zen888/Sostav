@@ -132,9 +132,16 @@ export class World {
     if (atOnce) this.lifted.set(1)
     else this.lifted.to(1, 1.2)
     this.flows.show(null)
+    // Without its partners a country is still worth seeing, without its goods or its shape it is not.
     const [comp, xy, partners] = await Promise.all([
-      library.comp(state.direction, state.year), target === null ? null : library.slots(state.country!), target === null ? null : library.partners(state.country!),
-    ])
+      library.comp(state.direction, state.year), target === null ? null : library.slots(state.country!), target === null ? null : library.partners(state.country!).catch(() => null),
+    ]).catch((err: unknown) => {
+      if (ticket === this.ticket && target !== null && !this.live.some((l) => l.rig.country === target && !l.leaving)) {
+        this.steer(null, false) // nothing would come up under the camera
+        this.choose(null, null, false)
+      }
+      throw err
+    })
     if (ticket !== this.ticket) return
     if (state.direction !== this.trade.direction || state.year !== this.trade.year) {
       const next = trade(this.kit, this.ground, comp, state.direction, state.year)
@@ -257,6 +264,11 @@ export class World {
     const depth = this.target !== null ? s.focus : s.position.length() - R
     const each = ((2 * Math.tan((s.fov * Math.PI) / 360) * depth) / this.size[1] / R) * (180 / Math.PI)
     return [(dx * each) / Math.max(0.35, Math.cos((this.pilot.view.lat * Math.PI) / 180)), -dy * each]
+  }
+
+  /** True when nothing is on its way: the camera has arrived and the chosen country has come up. */
+  get still(): boolean {
+    return this.pilot.arrived && (this.target === null || this.live.some((l) => l.rig.country === this.target && !l.leaving && l.rise.value < 0.6))
   }
 
   /** What lies under a point of the window. */

@@ -90,3 +90,37 @@ test('back returns to the country before', () => {
   expect(store.get()).toEqual({ mode: 'map', country: 'UZB', year: 2003, direction: 'sells' })
   expect(page.entries).toHaveLength(2)
 })
+
+test('years that follow one another quickly are written into the address once', () => {
+  vi.useFakeTimers()
+  const page = fakePage('?c=UZB')
+  const write = vi.spyOn(page.history, 'replaceState')
+  const store = new Store(fromQuery(page.location.search, meta))
+  follow(store, meta, page)
+  for (let y = 2023; y >= 1995; y--) store.set({ year: y })
+  expect(write).not.toHaveBeenCalled()
+  vi.advanceTimersByTime(400)
+  expect(write).toHaveBeenCalledOnce()
+  expect(page.entries).toEqual(['?c=UZB&y=1995'])
+  vi.useRealTimers()
+})
+
+test('a browser that refuses to change the address does not stop the site', () => {
+  const page = fakePage('?c=UZB')
+  page.history.pushState = page.history.replaceState = () => { throw new Error('SecurityError') }
+  const store = new Store(fromQuery(page.location.search, meta))
+  follow(store, meta, page)
+  const heard = vi.fn()
+  store.subscribe(heard)
+  store.set({ country: 'AGO' })
+  store.set({ direction: 'buys' })
+  expect(heard).toHaveBeenCalledTimes(2)
+})
+
+test('"again" tells everybody the same choice once more', () => {
+  const store = new Store(START)
+  const heard = vi.fn()
+  store.subscribe(heard)
+  store.again()
+  expect(heard).toHaveBeenCalledExactlyOnceWith(START, START)
+})

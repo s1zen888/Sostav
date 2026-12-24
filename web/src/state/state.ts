@@ -66,6 +66,11 @@ export class Store {
     }
   }
 
+  /** Tells everybody the same choice once more: something did not load, and the reader wants to try again. */
+  again(): void {
+    for (const f of [...this.listeners]) f(this.state, this.state)
+  }
+
   subscribe(f: Listener): () => void {
     this.listeners.add(f)
     return () => this.listeners.delete(f)
@@ -78,15 +83,39 @@ export interface Page {
   addEventListener(type: 'popstate', f: () => void): void
 }
 
+/** Browsers allow about a hundred changes of the address in ten seconds, a hand on the years makes more. */
+const CALM = 250
+
 /** Keeps the address in step with the state. A new country and the way from the story to the map are steps in the history, everything else is not. */
 export function follow(store: Store, meta: Meta, page: Page): void {
-  store.subscribe((now, was) => {
+  let later: ReturnType<typeof setTimeout> | undefined
+  const write = (now: State, how: 'pushState' | 'replaceState') => {
+    clearTimeout(later)
+    later = undefined
     const others = new URLSearchParams(page.location.search)
     OURS.forEach((k) => others.delete(k))
     const query = [toQuery(now).slice(1), others.toString()].filter(Boolean).join('&')
     const next = query && `?${query}`
     if (next === page.location.search) return // the reader pressed "back": the address is already right
-    page.history[now.country !== was.country || now.mode !== was.mode ? 'pushState' : 'replaceState'](null, '', page.location.pathname + next)
+    try {
+      page.history[how](null, '', page.location.pathname + next)
+    } catch {
+      // The browser has had enough of new addresses; the site works without them.
+    }
+  }
+  store.subscribe((now, was) => {
+    if (now.country !== was.country || now.mode !== was.mode) {
+      if (later !== undefined) write(was, 'replaceState') // the year the reader leaves belongs to the step before
+      write(now, 'pushState')
+    } else if (now.direction !== was.direction) write(now, 'replaceState')
+    else {
+      clearTimeout(later)
+      later = setTimeout(() => write(store.get(), 'replaceState'), CALM)
+    }
   })
-  page.addEventListener('popstate', () => store.set(fromQuery(page.location.search, meta)))
+  page.addEventListener('popstate', () => {
+    clearTimeout(later)
+    later = undefined
+    store.set(fromQuery(page.location.search, meta))
+  })
 }

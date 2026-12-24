@@ -56,6 +56,10 @@ export function gestures(place: HTMLElement, on: Hands, signal: AbortSignal): vo
     if (kind === 'press' && Math.hypot(e.clientX - start.x, e.clientY - start.y) >= SLOP) {
       kind = 'drag'
       on.hover(null)
+      // The pixels that decided it is a drag are left out, otherwise the planet would leap over all of them at once.
+      const part = SLOP / Math.hypot(e.clientX - start.x, e.clientY - start.y)
+      was.x = start.x + (e.clientX - start.x) * part
+      was.y = start.y + (e.clientY - start.y) * part
     }
     if (kind === 'drag') {
       on.drag(e.clientX - was.x, e.clientY - was.y)
@@ -71,7 +75,8 @@ export function gestures(place: HTMLElement, on: Hands, signal: AbortSignal): vo
   }
   place.addEventListener('pointerup', (e) => up(e, true), { signal })
   place.addEventListener('pointercancel', (e) => up(e, false), { signal })
-  place.addEventListener('pointerleave', () => down.size || on.hover(null), { signal })
+  // A finger leaves the page as soon as it is lifted; what it has tapped stays chosen.
+  place.addEventListener('pointerleave', (e) => e.pointerType !== 'mouse' || down.size || on.hover(null), { signal })
   place.addEventListener('wheel', (e) => {
     if (on.ready?.('wheel') === false) return
     e.preventDefault()

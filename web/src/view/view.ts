@@ -28,6 +28,8 @@ export function flightSeconds(from: View, to: View): number {
 
 /** Moves the view. Every part of it is a spring, so any flight can be cut short by another one or by a hand. */
 export class Pilot {
+  /** true from the start of a flight until it arrives or a hand takes over */
+  private flying = false
   private readonly lon: Spring
   private readonly lat: Spring
   private readonly u: Spring
@@ -63,6 +65,7 @@ export class Pilot {
   /** Places the view at once, for the story and for links. */
   set(to: Partial<View>): void {
     this.held = this.descent = null
+    this.flying = false
     if (to.lon !== undefined) this.lon.set(to.lon)
     if (to.lat !== undefined) this.lat.set(to.lat)
     if (to.u !== undefined) this.u.set(to.u)
@@ -80,6 +83,7 @@ export class Pilot {
     goal.lat = clamp(goal.lat, -STEEPEST, STEEPEST)
     const seconds = flightSeconds(from, goal)
     this.held = this.descent = this.leash = null
+    this.flying = true
     this.lon.to(goal.lon, seconds)
     this.lat.to(goal.lat, seconds)
     this.furthest = Math.min(1, goal.zoom)
@@ -100,8 +104,9 @@ export class Pilot {
 
   /** Degrees to the east and to the north. */
   drag(dx: number, dy: number): void {
+    this.flying = false
     this.held ??= { dx: 0, dy: 0 }
-    const [lon, lat] = this.bound(this.lon.value + dx, this.lat.value + dy)
+    const [lon, lat] = this.bound(this.lon.value + dx, this.lat.value + dy, true)
     this.held.dx += lon - this.lon.value
     this.held.dy += lat - this.lat.value
     this.lon.value = this.lon.target = lon
@@ -126,7 +131,8 @@ export class Pilot {
     this.zoom.to(clamp(this.zoom.target + Math.log(factor), Math.log(this.furthest), Math.log(NEAREST)), 0.5)
     // Measured from where the camera is now, so turns of the wheel in a row do not add up.
     const part = 1 - Math.exp(this.zoom.value - this.zoom.target)
-    if (Math.abs(part) < 1e-4 || this.held || (!aim[0] && !aim[1])) return
+    // A flight goes on to where it was sent, the wheel only brings it closer.
+    if (Math.abs(part) < 1e-4 || this.held || this.flying || (!aim[0] && !aim[1])) return
     const [lon, lat] = this.bound(this.lon.value + aim[0] * part, this.lat.value + aim[1] * part)
     this.lon.to(lon, 0.5)
     this.lat.to(lat, 0.5)
@@ -134,6 +140,7 @@ export class Pilot {
 
   step(dt: number): void {
     if (!(dt > 0)) return
+    if (this.arrived) this.flying = false
     if (this.held) {
       // The speed of the hand, smoothed over a few frames, is what the planet keeps after the release.
       const mix = 1 - Math.exp(-dt / 0.04)
@@ -157,11 +164,14 @@ export class Pilot {
     }
   }
 
-  private bound(lon: number, lat: number): [number, number] {
+  /** `caught`: a hand may have caught the camera far outside, on its way; then it may not go further out, but is not pulled in. */
+  private bound(lon: number, lat: number, caught = false): [number, number] {
     const l = this.leash
-    const y = clamp(lat, l ? Math.max(-STEEPEST, l.lat - l.reach) : -STEEPEST, l ? Math.min(STEEPEST, l.lat + l.reach) : STEEPEST)
-    if (!l) return [lon, y]
-    const wide = l.reach / Math.cos(y * rad)
+    if (!l) return [lon, clamp(lat, -STEEPEST, STEEPEST)]
+    const tall = Math.max(l.reach, caught ? Math.abs(this.lat.value - l.lat) : 0)
+    const y = clamp(lat, Math.max(-STEEPEST, l.lat - tall), Math.min(STEEPEST, l.lat + tall))
+    const away = Math.abs(((((l.lon - this.lon.value + 180) % 360) + 360) % 360) - 180)
+    const wide = Math.max(l.reach / Math.cos(y * rad), caught ? away : 0)
     const centre = lon + ((((l.lon - lon + 180) % 360) + 360) % 360) - 180
     return [clamp(lon, centre - wide, centre + wide), y]
   }
