@@ -75,7 +75,7 @@ const ends = writable<Ends | null>(null)
 
 async function choice(): Promise<Known> {
   const meta = await loadMeta()
-  const store = new Store(fromQuery(location.search, meta))
+  const store = new Store(fromQuery(location.search, meta), meta)
   follow(store, meta, window)
   const library = new Library(meta)
   mount(App, { target: document.querySelector('#ui')!, props: { meta, store, library, hit, crowded, ends, trouble } })
