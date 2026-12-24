@@ -167,6 +167,8 @@
     <Search {meta} {store} {biggest} />
   </header>
 
+  {#if s.mode === 'story' && $trouble}<div class="halt">{@render lost()}</div>{/if}
+
   {#if s.mode === 'map'}
     {#if $crowded < 0.12}<Routes {meta} {ends} choose={(country) => store.set({ country })} />{/if}
     {#if answered && chosen === null && !whole && $crowded < 0.12}<Marks {meta} {marks} choose={(country) => store.set({ country })} />{/if}
@@ -263,6 +265,8 @@
   .about .sum { margin-top: 0.55em; font: 600 1.9em / 1.05 'Sofia Sans Extra Condensed', sans-serif; }
   .about .trouble { margin-top: 0.9em; }
   .pair > .trouble { position: absolute; inset: 7.4vh var(--side) auto; margin: 0; }
+  .halt { position: absolute; inset: auto var(--side) 3.2vh; }
+  .halt .trouble { margin: 0; }
   .trouble button { text-decoration: underline; text-underline-offset: 0.2em; }
   .about .source { margin-top: 0.9em; font-size: 0.8em; }
   .about b { color: var(--signal); font-weight: 600; }

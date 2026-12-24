@@ -64,7 +64,8 @@ export class Page {
         <p class="note">${say('caution', `Страны от 1 млн жителей. ${caution(START.spare)}`)}</p></div>
       <div class="say"><h2>${say('yours', 'Теперь', 'попробуйте', 'сами')}</h2>
         <p class="onward">${say('onward', '<button>Поверните планету или выберите страну</button>')}</p>
-        <p class="sources">Данные: <a href="https://www.cepii.fr/CEPII/en/bdd_modele/bdd_modele_item.asp?id=37">CEPII, BACI</a>, редакция HS92, 1995–${START.year} годы (<a href="https://github.com/etalab/licence-ouverte/blob/master/open-licence.md">Etalab 2.0</a>). Население: ООН, <a href="https://population.un.org/wpp/">World Population Prospects 2024</a> (<a href="https://creativecommons.org/licenses/by/3.0/igo/">CC BY 3.0 IGO</a>). Границы: Natural Earth.</p></div>
+      </div>
+      <p class="sources">Данные: <a href="https://www.cepii.fr/CEPII/en/bdd_modele/bdd_modele_item.asp?id=37">CEPII, BACI</a>, редакция HS92, 1995–${START.year} годы (<a href="https://github.com/etalab/licence-ouverte/blob/master/open-licence.md">Etalab 2.0</a>). Население: ООН, <a href="https://population.un.org/wpp/">World Population Prospects 2024</a> (<a href="https://creativecommons.org/licenses/by/3.0/igo/">CC BY 3.0 IGO</a>). Границы: Natural Earth.</p>
     </div>`
     const all = [...root.querySelectorAll<HTMLElement>('[data-cue]')]
     this.rows = all.map((el, k) => ({ cue: cues[k]!, line: el.firstElementChild as HTMLElement }))
@@ -89,6 +90,7 @@ export class Page {
     for (const { cue, line } of this.rows) {
       line.style.setProperty('--in', String(cue.in ? part(p, cue.in) : 1))
       line.style.setProperty('--out', String(cue.out ? part(p, cue.out) : 0))
+      line.classList.toggle('off', shown(cue, p) <= 0)
     }
     if (this.facts && year !== this.year) {
       const { good, part } = this.facts.vietnam((this.year = year))

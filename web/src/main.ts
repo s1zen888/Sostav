@@ -8,10 +8,14 @@ import { fly, tour } from './bench'
 import { Library } from './data/library'
 import { loadMeta, type Meta } from './data/load'
 import { follow, fromQuery, START, Store, type State } from './state/state'
+import { Page } from './story/page'
+import { FLIGHT, LENGTH, moment, type Places } from './story/score'
+import { supply, type Supply } from './story/supply'
+import { factsOf } from './story/words'
 import { gestures } from './view/gestures'
 import { Reckoner } from './what/reckoner'
 import { EMPTY } from './world/allocate'
-import { damp, ease } from './world/motion'
+import { damp } from './world/motion'
 import App from './ui/App.svelte'
 import { HOME, World, type Ends, type Hit, type Marks } from './world/world'
 
@@ -20,45 +24,13 @@ const holder = document.querySelector<HTMLElement>('#stage')!
 const story = document.querySelector<HTMLElement>('#story')!
 const notice = document.querySelector<HTMLElement>('#notice')!
 const query = new URLSearchParams(location.search)
-const still = query.has('u') ? Math.min(1, Math.max(0, Number(query.get('u')) || 0)) : query.get('view') === 'country' ? 0.42 : null
+/** `?p=` shows one moment of the story and stays there; `?u=` does the same for the flight at its beginning. */
+const asks = (name: string, most: number) => (query.has(name) ? Math.min(most, Math.max(0, Number(query.get(name)) || 0)) : null)
+const still = asks('p', LENGTH) ?? (query.has('u') ? asks('u', 1)! * FLIGHT : query.get('view') === 'country' ? 0.42 * FLIGHT : null)
 
 function say(text: string): void {
   notice.textContent = text
   notice.hidden = false
-}
-
-const part = (u: number, from: number, to: number) => ease(Math.min(1, Math.max(0, (u - from) / (to - from))))
-
-function writeStory(world: World, meta: Meta, onward: () => void): (u: number) => void {
-  const line = (...rows: string[]) => rows.map((r) => `<span class="line"><span>${r}</span></span>`).join('')
-  const country = meta.countries[world.home]!
-  const { opening: count } = world
-  const { year } = START
-  story.innerHTML = `<div class="scene">
-    <p class="caption">${line(`${country.ru} продаёт миру`, `одну нефть. Почти: ${count} из 1000.`)}
-      <small class="line"><span>Одна сота — тысячная часть экспорта, ${year} год</span></small></p>
-    <p class="title">${line('Из чего', 'сделаны', 'страны')}</p>
-    <p class="onward line"><span><button>Поверните планету или выберите страну</button></span></p>
-    <p class="sources">Данные: <a href="https://www.cepii.fr/CEPII/en/bdd_modele/bdd_modele_item.asp?id=37">CEPII, BACI</a>, редакция HS92, ${year} год (<a href="https://github.com/etalab/licence-ouverte/blob/master/open-licence.md">Etalab 2.0</a>). Население: ООН, <a href="https://population.un.org/wpp/">World Population Prospects 2024</a> (<a href="https://creativecommons.org/licenses/by/3.0/igo/">CC BY 3.0 IGO</a>). Границы: Natural Earth.</p>
-  </div>`
-  const caption = [...story.querySelectorAll<HTMLElement>('.caption .line > span')]
-  const title = [...story.querySelectorAll<HTMLElement>('.title .line > span')]
-  const sources = story.querySelector<HTMLElement>('.sources')!
-  const way = story.querySelector<HTMLElement>('.onward')!
-  way.querySelector('button')!.addEventListener('click', onward)
-  return (u) => {
-    const shown = part(u, 0.93, 0.99)
-    sources.style.opacity = String(shown)
-    sources.inert = way.inert = shown < 1
-    way.style.setProperty('--in', String(part(u, 0.92, 0.985)))
-    root.toggleAttribute('data-end', shown === 1)
-    root.style.setProperty('--dusk', String(1 - part(u, 0.36, 0.5)))
-    caption.forEach((el, k) => {
-      el.style.setProperty('--in', String(part(u, 0.4 + k * 0.012, 0.46 + k * 0.012)))
-      el.style.setProperty('--out', String(part(u, 0.53 + k * 0.01, 0.58 + k * 0.01)))
-    })
-    title.forEach((el, k) => el.style.setProperty('--in', String(part(u, 0.8 + k * 0.025, 0.93 + k * 0.025))))
-  }
 }
 
 let losses = 0
@@ -120,7 +92,32 @@ async function boot(life: AbortController): Promise<void> {
   let { mode } = first
   root.dataset.mode = mode
   const onward = () => store.set({ mode: 'map' })
-  let write = mode === 'story' ? writeStory(world, meta, onward) : null
+  const places = Object.fromEntries((['AGO', 'VNM', 'JPN', 'CHN'] as const).map((k) => [k, meta.countries.find((c) => c.iso3 === k && c.slot)!.slot!])) as unknown as Places
+  const write = () => {
+    const words = new Page(story, meta.countries[world.home]!.ru, world.opening, onward)
+    if (rest) words.fill(factsOf(meta, (year) => rest!.sells.get(year)!, rest.japan, rest.outcome))
+    return words
+  }
+  /** What the scenes after the flight are made from. Until it is here, the story waits at the whole planet. */
+  let rest: Supply | null = null
+  let page = mode === 'story' ? write() : null
+  let fetching = false
+  const provide = async () => {
+    if (rest || fetching) return
+    fetching = true
+    trouble.set(false)
+    try {
+      rest = await supply(library, reckoner, meta)
+      alive()
+      page?.fill(factsOf(meta, (year) => rest!.sells.get(year)!, rest.japan, rest.outcome))
+      root.dataset.supplied = 'true'
+      if (still === null) goal = read()
+    } catch {
+      if (!life.signal.aborted && mode === 'story') trouble.set(true)
+    } finally {
+      fetching = false
+    }
+  }
 
   let stale = true
   const fit = () => {
@@ -131,30 +128,42 @@ async function boot(life: AbortController): Promise<void> {
     camera.aspect = world.size[0] / world.size[1]
   }
   // The length of the page changes with the window, so the place in the story is kept as a share of it.
-  const read = () => Math.min(1, scrollY / Math.max(1, story.offsetHeight - holder.offsetHeight))
-  let goal = still ?? read()
-  let u = goal
+  const share = () => Math.min(1, Math.max(0, scrollY / Math.max(1, story.offsetHeight - holder.offsetHeight)))
+  const read = () => Math.min(rest ? LENGTH : FLIGHT, share() * LENGTH)
+  if (mode === 'story' && still !== null && still > FLIGHT) await provide()
+  let goal = still === null ? read() : Math.min(rest ? LENGTH : FLIGHT, still)
+  let p = goal
+  let scrolled = share()
   fit()
-  addEventListener('scroll', () => { if (still === null) goal = read() }, { passive: true, signal: life.signal })
+  addEventListener('scroll', () => {
+    if (still !== null || holder.offsetWidth !== world.size[0] || holder.offsetHeight !== world.size[1]) return
+    goal = read()
+    scrolled = share()
+  }, { passive: true, signal: life.signal })
   addEventListener('resize', () => {
     // The bar of a phone browser changes the visible height, but not the size of the stage.
     if (holder.offsetWidth === world.size[0] && holder.offsetHeight === world.size[1]) return
-    const at = goal
     fit()
     world.resized()
-    if (still === null && mode === 'story') scrollTo(0, at * (story.offsetHeight - holder.offsetHeight))
-    goal = at
+    if (mode !== 'story') return
+    if (still === null) {
+      scrollTo(0, scrolled * (story.offsetHeight - holder.offsetHeight))
+      goal = read()
+    }
+    show(p) // how close the camera stands belongs to the shape of the window
   }, { signal: life.signal })
 
   let clock = 0
-  const show = (at: number) => {
-    world.story(at)
-    write?.(at)
-    root.dataset.u = at.toFixed(5)
+  const show = (at: number, atOnce = false) => {
+    const now = moment(at, places, camera.aspect)
+    world.tell(now, rest, atOnce)
+    page?.show(at, now.goods.year)
+    root.dataset.p = at.toFixed(4)
+    root.dataset.u = now.view.u.toFixed(5)
   }
-  /** Puts a moment of the opening flight on the stage; the map is always there already. */
+  /** Puts a moment of the story on the stage; the map is always there already. */
   const place = (at: number) => {
-    if (mode === 'story') show(at)
+    if (mode === 'story') show(Math.min(at, rest ? LENGTH : FLIGHT), true)
     world.touch()
     world.step(clock, 0)
   }
@@ -170,7 +179,7 @@ async function boot(life: AbortController): Promise<void> {
       alive()
     }
     if (mode === 'story') {
-      for (const at of [1, 0.6, 0.3, 0, u]) await draw(at)
+      for (const at of [6, 3.6, 1.8, 0, p]) await draw(at)
       return
     }
     world.rehearsing = true
@@ -204,7 +213,7 @@ async function boot(life: AbortController): Promise<void> {
   settle(governor.level)
   await warmUp()
   if (asked === null) {
-    const level = Math.min(governor.level, firstLevel(Math.max(await time(0), await time(0.3), await time(1)))) as Level
+    const level = Math.min(governor.level, firstLevel(Math.max(await time(0), await time(1.8), await time(FLIGHT)))) as Level
     if (level !== governor.level) {
       await world.regrid(LOOKS[level]!.grid)
       alive()
@@ -217,19 +226,19 @@ async function boot(life: AbortController): Promise<void> {
     }
   }
   root.dataset.level = String(governor.level)
-  Object.assign(window, { sostav: { show: place, render: () => world.lens.render(), renderer, world, store, governor } })
+  Object.assign(window, { sostav: { show: (u: number) => place(u * FLIGHT), tell: place, render: () => world.lens.render(), renderer, world, store, governor } })
 
   if (query.has('bench')) {
     const seconds = Number(query.get('secs')) || 20
     const result = query.get('bench') === 'map'
       ? await tour(renderer, backend, world, library, meta, reckoner)
-      : await fly(renderer, backend, (at) => { place(at); world.lens.render() }, seconds)
+      : await fly(renderer, backend, (u) => { place(u * FLIGHT); world.lens.render() }, seconds)
     root.dataset.bench = JSON.stringify({ level: governor.level, ...result })
     root.dataset.ready = 'true'
     return
   }
 
-  place(u) // the warm-up ended at another moment
+  place(p) // the warm-up ended at another moment
 
   // The other close-ups arrive while the reader looks at the first one, and are compiled before they are shown.
   let changed = -Infinity
@@ -257,6 +266,7 @@ async function boot(life: AbortController): Promise<void> {
       }
       return
     }
+    if (mode === 'story') return void provide() // asked for once more
     // Between the map and the first picture of the story lies half a planet, so this is a cut through the colour of the water.
     root.dataset.cut = ''
     await new Promise((r) => setTimeout(r, 260))
@@ -275,10 +285,11 @@ async function boot(life: AbortController): Promise<void> {
     if (back()) return
     mode = 'story'
     root.dataset.mode = mode
-    write ??= writeStory(world, meta, onward)
+    page ??= write()
     scrollTo(0, 0)
-    goal = u = read()
-    show(u)
+    goal = p = read()
+    show(p)
+    void provide()
   }
   life.signal.addEventListener('abort', store.subscribe((_, was) => void turn(was).catch(() => {})))
   for (const sign of ['pointermove', 'pointerdown', 'wheel', 'keydown'] as const) addEventListener(sign, () => world.wake(), { passive: true, signal: life.signal })
@@ -330,7 +341,7 @@ async function boot(life: AbortController): Promise<void> {
       tapped = false
       stale = true
     },
-    ready: (kind) => mode === 'map' || (kind === 'press' && u > 0.985),
+    ready: (kind) => mode === 'map' || (kind === 'press' && root.hasAttribute('data-end')),
   }, life.signal)
 
   world.refine().then(async () => {
@@ -338,7 +349,9 @@ async function boot(life: AbortController): Promise<void> {
     await renderer.compileAsync(stage.scene, camera)
     stale = true
     root.dataset.fine = 'true'
-  }).catch(() => {})
+  }).catch(() => {}).finally(() => {
+    if (!life.signal.aborted && mode === 'story') void provide()
+  })
 
   let last = performance.now()
   let frames = 0
@@ -350,10 +363,10 @@ async function boot(life: AbortController): Promise<void> {
     let moved = false
     if (query.get('hold') !== '1') {
       const dt = Math.min(0.05, Math.max(0, gap / 1000))
-      if (mode === 'story' && u !== goal) {
-        u = damp(u, goal, 5, dt)
-        if (Math.abs(goal - u) < 1e-5) u = goal
-        show(u)
+      if (mode === 'story' && p !== goal) {
+        p = damp(p, goal, 5, dt)
+        if (Math.abs(goal - p) < 1e-4) p = goal
+        show(p)
       }
       // Nothing moves unless the reader does, so a still picture costs nothing.
       moved = world.step((clock += dt), dt)

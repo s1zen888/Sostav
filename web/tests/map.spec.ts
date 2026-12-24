@@ -117,8 +117,10 @@ test('a click on the land raises that country', async ({ page }) => {
 })
 
 const toTheEnd = async (page: Page) => {
+  await page.waitForSelector('html[data-supplied]', { state: 'attached', timeout: 25_000 })
   await page.evaluate(() => scrollTo(0, document.body.scrollHeight))
-  await expect.poll(async () => Number(await page.locator('html').getAttribute('data-u'))).toBe(1)
+  await expect.poll(async () => Number(await page.locator('html').getAttribute('data-p')), { timeout: 10_000 }).toBe(16)
+  await page.waitForTimeout(2500) // the goods of the last scene settle
 }
 const mode = (page: Page) => page.locator('html').getAttribute('data-mode')
 

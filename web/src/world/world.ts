@@ -6,6 +6,8 @@ import { createLens, type Lens } from '../engine/lens'
 import { LOOKS, TOP, type Look } from '../engine/quality'
 import type { Stage } from '../engine/stage'
 import { cameraAt, closeUp } from '../shot/camera'
+import type { Moment } from '../story/score'
+import type { Supply } from '../story/supply'
 import { goneIn, START, type State, type What } from '../state/state'
 import { hurt } from '../what/results'
 import { GROUPS, type Outcome } from '../what/reckon'
@@ -64,8 +66,14 @@ interface Trade {
 /** The answer to "what if"; `renewed` marks the cells whose goods come from somebody else. */
 interface Loss { what: What; outcome: Outcome; gone: number | null; renewed: Uint8Array }
 
-/** A country drawn on its own. `rise` runs along the same line as the flight: 0.5 = up, 0.74 = landed. */
-interface Live { rig: Country; rise: Spring; leaving: boolean; xy: Float32Array; whole: Uint8Array; renewed: Uint8Array | null; seat: { x: Spring; z: Spring; amount: Spring } }
+/** One year and direction of the trade. */
+type Year = Pick<Trade, 'direction' | 'year' | 'comp'>
+
+/**
+ * A country drawn on its own. `rise` runs along the same line as the flight: 0.5 = up, 0.74 = landed. `own` is what it
+ * shows when it does not follow the planet, `key` names what lies on it now.
+ */
+interface Live { own: Year | null; key: string; rig: Country; rise: Spring; leaving: boolean; xy: Float32Array; whole: Uint8Array; renewed: Uint8Array | null; seat: { x: Spring; z: Spring; amount: Spring } }
 
 /** `hole`: the goods are not there any more, `group` is what they were. `gone`: the empty land of the country that is switched off. */
 export type Hit =
@@ -136,6 +144,15 @@ export class World {
   /** the place over the planet where the shared plate stands; it goes with the camera while that flies */
   private plate = { lon: 0, lat: 0 }
   private telling = true
+  /** the moment of the story that is on the stage, and the files it is made from */
+  private tale: { moment: Moment; supply: Supply | null } | null = null
+  /** countries of the story; each keeps its place among the rigs, so the reader can go to and fro */
+  private readonly cast = new Map<string, Live>()
+  /** goods of the planet that are sorted already and go to the card with the next frame */
+  private coming: Trade | null = null
+  private turned = -Infinity
+  /** degrees the camera stands lower than usual */
+  private readonly low = new Spring(0)
   /** 1 on the map, where a raised country leaves room for the words */
   private readonly lifted = new Spring(0)
   private seconds = 1
@@ -183,8 +200,15 @@ export class World {
     if (atOnce) this.steer(target, versus, true)
     else if (target !== this.target || versus !== this.versus || this.telling) this.steer(target, versus, false)
     this.telling = false
-    if (atOnce) this.lifted.set(1)
-    else this.lifted.to(1, 1.2)
+    this.tale = this.coming = null
+    this.cast.clear()
+    if (atOnce) {
+      this.lifted.set(1)
+      this.low.set(0)
+    } else {
+      this.lifted.to(1, 1.2)
+      this.low.to(0, 1.2)
+    }
     this.flows.show(null)
     // Without its partners a country is still worth seeing, without its goods or its shape it is not.
     const { what } = state
@@ -214,6 +238,9 @@ export class World {
       this.change(next, hurried, atOnce)
     } else if ((atOnce || !what) && (early?.outcome ?? null) !== (this.trade.loss?.outcome ?? null)) this.change(pierced(this.trade, this.ground, early ?? null), hurried, atOnce)
     const settled = performance.now() + (same ? 0 : BEFORE_HOLES * 1000)
+    // A country of the story may still show a year of its own.
+    for (const l of this.live) l.own = null
+    this.renew(hurried, atOnce)
     this.choose([{ country: target, xy }, { country: versus, xy: other }], atOnce)
     const mine = this.live.find((l) => l.rig.country === target)
     if (mine && partners) {
@@ -242,13 +269,34 @@ export class World {
     const { lon, lat } = about ? this.kit.meta.countries[this.index(about)!]!.slot! : this.pilot.view
     const spread = hurried ? HURRIED : LONGEST_DELAY
     this.planet.show(next.groups, next.lifts, placeOf(lon, lat), begin, spread, fresh(next.loss?.renewed, was.loss?.renewed))
-    for (const l of this.live) {
-      const before = l.renewed
-      const goods = this.goods(l)
-      l.rig.change({ ...goods, renewed: fresh(l.renewed, before) }, begin, spread)
-    }
+    this.live.forEach((l) => (l.key = ''))
+    this.renew(hurried, atOnce)
     this.marks = null
     this.dirty = true
+  }
+
+  /** Puts other goods on the raised countries that show something else than they should. */
+  private renew(hurried: boolean, atOnce: boolean): void {
+    for (const l of this.live) {
+      const key = this.key(l)
+      if (l.key === key) continue
+      l.key = key
+      const before = l.renewed
+      const goods = this.goods(l)
+      l.rig.change({ ...goods, renewed: fresh(l.renewed, before) }, atOnce ? this.now - 100 : this.now, hurried ? HURRIED : LONGEST_DELAY)
+      this.dirty = true
+    }
+  }
+
+  private key({ own }: Live): string {
+    const { direction, year } = own ?? this.trade
+    return `${direction} ${year} ${this.lossOf(own ?? this.trade) ? 'pierced' : ''}`
+  }
+
+  /** The loss concerns what the countries buy now, not what one of them shows from another year. */
+  private lossOf({ direction, year }: Year): Loss | null {
+    const { trade } = this
+    return trade.loss && direction === trade.direction && year === trade.year ? trade.loss : null
   }
 
   /** Turns the planet so that a country is in the middle. */
@@ -275,14 +323,19 @@ export class World {
     if (ticket !== this.ticket) return
     const rig = this.rigs[0]!
     this.flows.show(null)
-    const home: Live = { rig, xy, rise: new Spring(1), leaving: false, whole: new Uint8Array(), renewed: null, seat: seated(null) }
+    const home: Live = { own: null, key: '', rig, xy, rise: new Spring(1), leaving: false, whole: new Uint8Array(), renewed: null, seat: seated(null) }
     this.live = [home]
+    this.cast.clear()
+    this.cast.set(HOME, home)
+    this.tale = this.coming = null
     rig.take({ country: this.home, slot: meta.countries[this.home]!.slot!, xy }, this.goods(home, this.home))
+    home.key = this.key(home)
     rig.refine(top, shape)
     this.target = this.versus = this.pair = null
     this.paired.set(0)
     this.telling = true
     this.lifted.set(0)
+    this.low.set(0)
     this.pilot.hold(null)
     const shown = rig.items.map((_, n) => rig.turnover.to[n] === top)
     // Open deep inside the largest patch, where nothing but this product is in sight.
@@ -291,12 +344,70 @@ export class World {
     this.dirty = true
   }
 
-  /** Moment `u` of the opening flight. */
-  story(u: number): void {
-    const { lon, lat } = this.kit.meta.countries[this.home]!.slot!
-    this.pilot.set({ lon, lat, u, zoom: 1 })
-    this.live[0]?.rise.set(u)
+  /**
+   * Puts a moment of the story on the stage. The camera and the countries that rise follow the page at once; goods change
+   * the way they do on the map, in their own time, so that at rest the picture depends on the moment alone.
+   */
+  tell(moment: Moment, supply: Supply | null, atOnce = false): void {
+    const { view, up, scene } = moment
+    const was = this.tale?.moment.view
+    if (!was || (Object.keys(view) as (keyof typeof view)[]).some((k) => was[k] !== view[k])) this.marks = null
+    this.tale = { moment, supply }
+    this.pilot.set(view)
+    this.low.set(view.low)
+    this.lifted.set(scene > 3 ? 1 : 0)
+    const before = this.live
+    this.live = up.flatMap(({ country, rise, own }) => {
+      const l = this.actor(country, supply)
+      if (!l) return []
+      l.own = own && supply ? { ...own, comp: own.direction === 'sells' ? supply.sells.get(own.year)! : supply.buys } : null
+      l.rise.set(rise)
+      return [l]
+    })
+    // One that comes back on the stage shows the right goods from its first frame.
+    for (const l of this.live) if (!before.includes(l) && l.key !== this.key(l)) this.seat(l)
+    this.follow(atOnce)
     this.dirty = true
+  }
+
+  /** A country of the story; those after the first one can come only when their files are here. */
+  private actor(iso3: string, supply: Supply | null): Live | null {
+    const known = this.cast.get(iso3)
+    if (known || !supply) return known ?? null
+    const rig = this.rigs.find((r) => ![...this.cast.values()].some((l) => l.rig === r))!
+    const l: Live = { own: null, key: '', rig, xy: supply.slots[iso3 as 'VNM' | 'JPN'], rise: new Spring(LANDED), leaving: false, whole: new Uint8Array(), renewed: null, seat: seated(null) }
+    this.cast.set(iso3, l)
+    rig.country = this.index(iso3)!
+    return l
+  }
+
+  /** Lays the goods of a country without any movement. */
+  private seat(l: Live): void {
+    const { country } = l.rig
+    l.rig.take({ country, slot: this.kit.meta.countries[country]!.slot!, xy: l.xy }, this.goods(l))
+    l.key = this.key(l)
+  }
+
+  /** Brings the goods to where the story is; true while there is something left to do. Sorting them and sending them to the card do not fit into one frame. */
+  private follow(atOnce: boolean): boolean {
+    const { moment: { goods }, supply } = this.tale!
+    const { year, direction, what } = goods
+    const outcome = what && supply ? supply.outcome : null
+    const fits = (t: Trade | null) => t?.year === year && t.direction === direction && (t.loss?.outcome ?? null) === outcome
+    const hurried = this.now - this.turned < 0.9
+    if (!fits(this.trade)) {
+      if (!fits(this.coming)) {
+        const loss = outcome && { what: what!, outcome, gone: this.index(goneIn(what)) }
+        const comp = direction === 'buys' ? supply!.buys : supply!.sells.get(year)!
+        this.coming = this.trade.year === year && this.trade.direction === direction ? pierced(this.trade, this.ground, loss) : trade(this.kit, this.ground, comp, direction, year, loss)
+        if (!atOnce) return true
+      }
+      this.change(this.coming!, hurried, atOnce)
+      this.coming = null
+      this.turned = this.now
+    } else this.coming = null
+    this.renew(hurried, atOnce)
+    return false
   }
 
   /** The window has changed its shape. */
@@ -304,7 +415,7 @@ export class World {
     this.dirty = true
     this.ends = null
     this.marks = null
-    if (this.target === null || this.telling) return
+    if (this.target === null || this.telling) return // the story is told anew
     this.sit(this.target, this.versus, 0)
     if (this.pilot.resting) this.pilot.set({ zoom: this.fitting })
     else this.pilot.refit(this.fitting)
@@ -320,8 +431,9 @@ export class World {
   /** Moves everything on; true when the picture has changed and has to be drawn. */
   step(now: number, dt: number): boolean {
     this.now = now
+    if (this.tale && this.follow(false)) this.dirty = true
     const seating = this.live.flatMap((l) => Object.values(l.seat))
-    const springs = [this.lifted, this.paired, this.sunk, ...this.hot.map((h) => h.heat), ...seating]
+    const springs = [this.low, this.lifted, this.paired, this.sunk, ...this.hot.map((h) => h.heat), ...seating]
     let moving = !this.pilot.resting || springs.some((s) => !s.resting)
     springs.forEach((s) => s.step(dt))
     this.pilot.step(dt)
@@ -471,7 +583,9 @@ export class World {
     this.waiting = null
     this.trade = trade(this.kit, this.ground, this.trade.comp, this.trade.direction, this.trade.year, this.trade.loss)
     this.settlePlanet()
-    for (const l of this.live) l.rig.take({ country: l.rig.country, slot: this.kit.meta.countries[l.rig.country]!.slot!, xy: l.xy }, this.goods(l))
+    this.coming = null
+    for (const l of this.cast.values()) l.key = ''
+    for (const l of this.live) this.seat(l)
     this.dirty = true
   }
 
@@ -555,7 +669,9 @@ export class World {
 
   /** Goods of a raised country; it remembers what it had before the loss and what others bring now. */
   private goods(live: Live, country = live.rig.country): Goods {
-    const { comp, direction, year, groups, lifts, loss } = this.trade
+    const { groups, lifts } = this.trade
+    const { comp, direction, year } = live.own ?? this.trade
+    const loss = this.lossOf(live.own ?? this.trade)
     const { meta, orders } = this.kit
     const items = lay(comp.of(rowOf(meta, country, year)), live.xy, orders.of(direction, country))
     live.whole = items.slice()
@@ -639,8 +755,9 @@ export class World {
         }
         const rig = this.rigs.find((r) => !this.live.some((l) => l.rig === r))!
         const place = this.pair && (country === this.target ? this.pair.first : this.pair.second)
-        mine = { rig, xy: xy!, rise: new Spring(atOnce ? UP : LANDED), leaving: false, whole: new Uint8Array(), renewed: null, seat: seated(place) }
+        mine = { own: null, key: '', rig, xy: xy!, rise: new Spring(atOnce ? UP : LANDED), leaving: false, whole: new Uint8Array(), renewed: null, seat: seated(place) }
         rig.take({ country, slot: this.kit.meta.countries[country]!.slot!, xy: xy! }, this.goods(mine, country))
+        mine.key = this.key(mine)
         this.live.push(mine)
       }
       mine.leaving = false
@@ -681,7 +798,7 @@ export class World {
 
   private shot() {
     const { u, zoom } = this.pilot.view
-    const s = cameraAt(u, this.camera.aspect, { hero: this.hero }, zoom)
+    const s = cameraAt(u, this.camera.aspect, { hero: this.hero }, zoom, this.low.value)
     // Beside a raised country stand its name and numbers, below it the years.
     const room = this.lifted.value * (1 - Math.min(1, Math.max(0, (u - 0.5) / 0.35)))
     if (this.camera.aspect > 1) {
@@ -735,7 +852,7 @@ export class World {
     const plate = this.plateTurn()
     for (const l of this.live) {
       l.rig.seat = { x: l.seat.x.value, z: l.seat.z.value, amount: l.seat.amount.value, plate }
-      l.rig.update(l.rise.value, viewer, this.look.near, this.now, dt, this.telling ? undefined : { wave: wave(u), centre })
+      l.rig.update(l.rise.value, viewer, this.look.near, this.now, dt, this.telling && l.rig.country === this.home ? undefined : { wave: wave(u), centre })
       for (const g of l.rig.wanted) if (!this.asked.has(g)) void this.detail(g)
     }
     // A macro lens at the start; the focus deepens as the camera backs away.

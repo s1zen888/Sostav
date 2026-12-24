@@ -42,7 +42,7 @@ test('both engines draw the same picture', async ({ browser }) => {
 test('resizing the window keeps the place in the story', async ({ page }) => {
   await open(page)
   const u = async () => Number(await page.locator('html').getAttribute('data-u'))
-  await page.evaluate(() => scrollTo(0, (document.querySelector<HTMLElement>('#story')!.offsetHeight - innerHeight) * 0.5))
+  await page.evaluate(() => scrollTo(0, (document.querySelector<HTMLElement>('#story')!.offsetHeight - innerHeight) * (3 / 16)))
   await expect.poll(u).toBeCloseTo(0.5, 2)
   await page.setViewportSize({ width: 700, height: 1000 })
   await page.waitForTimeout(600)
@@ -53,7 +53,7 @@ test('a five-second pause does not make the camera jump', async ({ page }) => {
   await open(page)
   const moved = await page.evaluate(async () => {
     const u = () => Number(document.documentElement.dataset.u)
-    scrollTo(0, (document.querySelector<HTMLElement>('#story')!.offsetHeight - innerHeight) * 0.08)
+    scrollTo(0, (document.querySelector<HTMLElement>('#story')!.offsetHeight - innerHeight) * 0.03)
     await new Promise(requestAnimationFrame)
     const before = u()
     for (const t = performance.now(); performance.now() - t < 5000; );

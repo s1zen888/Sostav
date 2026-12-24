@@ -31,25 +31,33 @@ html, body { margin: 0; min-height: 100%; background: var(--water); color: #fff;
 [data-mode='map'] #story { height: 0; }
 [data-mode='map'] .scene { visibility: hidden; transition: visibility 0s 0.36s; }
 [data-mode='map'] .scene .line > span { translate: 0 -112%; transition: translate 0.34s cubic-bezier(0.5, 0, 0.9, 0.6); }
+[data-mode='map'] .scene .off { visibility: hidden; }
 [data-mode='map'] .scene .sources { opacity: 0 !important; transition: opacity 0.25s; }
 [data-mode='map'] #stage { touch-action: none; cursor: grab; }
 [data-mode='map'] #stage:active { cursor: grabbing; }
-#story { position: relative; height: 700lvh; pointer-events: none; }
+/* 16 screens to scroll and the one that is seen, see LENGTH in story/score.ts. */
+#story { position: relative; height: 1700lvh; pointer-events: none; }
 .scene { position: fixed; inset: 0; transition: opacity 0.25s; }
 [data-cut] .scene { opacity: 0; }
 .caption, .title { position: absolute; margin: 0; font-family: 'Sofia Sans Extra Condensed', sans-serif; text-wrap: balance; }
 .caption { left: 4vw; bottom: 6vh; max-width: 15em; font-size: clamp(1.75rem, 3.6vw, 4.25rem); line-height: 1.02; font-weight: 600; }
 .caption small { margin-top: 0.7em; font: 400 clamp(0.95rem, 1.15vw, 1.35rem) / 1.3 'Sofia Sans', sans-serif; }
 .title { left: 3.4vw; top: 50%; translate: 0 -50%; font-size: var(--big); line-height: 0.82; font-weight: 800; letter-spacing: -0.012em; }
-/* Above the words of the story, below nothing: the way on. */
-.onward { position: absolute; left: 3.6vw; top: calc(50% + 1.43 * var(--big)); margin: 0; font: 600 clamp(1.5rem, 2.3vw, 3rem) / 1.1 'Sofia Sans Extra Condensed', sans-serif; }
+/* The later scenes speak from the place where the words of the map will stand. */
+.say { position: absolute; left: 3.4vw; top: 50%; translate: 0 -50%; width: 32vw; font: 400 clamp(1rem, min(1.35vw, 2.4vh), 1.7rem) / 1.35 'Sofia Sans', sans-serif; }
+.say h2 { margin: 0; font: 800 clamp(3rem, min(7.4vw, 13.2vh), 10rem) / 0.86 'Sofia Sans Extra Condensed', sans-serif; letter-spacing: -0.01em; white-space: nowrap; }
+.say h2 .line { width: max-content; }
+.say p { margin: 0.5em 0 0; text-wrap: pretty; }
+.say .sum { margin-top: 0.55em; font: 600 1.9em / 1.05 'Sofia Sans Extra Condensed', sans-serif; }
+.say .note { font-size: 0.8em; }
+.say b { color: var(--signal); font-weight: 600; }
+.say .onward { margin-top: 0.9em; font: 600 clamp(1.5rem, 2.3vw, 3rem) / 1.1 'Sofia Sans Extra Condensed', sans-serif; }
 .onward button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; pointer-events: auto; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.2em; }
 .sources { position: absolute; left: 4vw; bottom: 3.4vh; margin: 0; max-width: 60ch; font-size: clamp(0.8rem, 0.85vw, 1rem); line-height: 1.4; opacity: 0; pointer-events: auto; }
 .sources[inert] { pointer-events: none; }
 .sources a { color: inherit; text-underline-offset: 0.2em; }
 .line { display: block; overflow: clip; padding: 0.09em 0.06em 0.07em 0; margin-block: -0.08em; }
-:where(.line > span) { display: block; translate: 0 calc((1 - var(--in, 0)) * 112%); }
-.caption .line > span { translate: 0 calc((1 - var(--in, 0) + var(--out, 0)) * 112%); }
+:where(.line > span) { display: block; translate: 0 calc((1 - var(--in, 0) + var(--out, 0)) * 112%); }
 /* The interface; :where keeps these weaker than the styles of its parts. */
 :where(#ui) :where(button, input) { pointer-events: auto; font: inherit; color: inherit; background: none; border: 0; border-radius: 0; padding: 0; cursor: pointer; }
 /* What a reader sees while the scene is on its way. */
@@ -67,7 +75,10 @@ html, body { margin: 0; min-height: 100%; background: var(--water); color: #fff;
 #notice[hidden] { display: none; }
 @media (max-aspect-ratio: 1) {
   .title { top: 8.5vh; translate: none; left: 5vw; font-size: 25vw; }
-  .onward { left: 5vw; top: calc(8.5vh + 71vw); font-size: 7vw; }
+  .say { left: 5vw; right: 5vw; top: 8.5vh; translate: none; width: auto; font-size: clamp(1rem, 4.2vw, 1.6rem); }
+  .say h2 { font-size: 16vw; }
+  .say .sum { font-size: 1.6em; }
+  .say .onward { font-size: 7vw; }
   .caption { left: 5vw; bottom: 9vh; font-size: 9vw; }
   .sources { left: 5vw; right: 5vw; bottom: 4vh; }
 }
