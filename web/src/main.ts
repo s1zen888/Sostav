@@ -9,6 +9,7 @@ import { Library } from './data/library'
 import { loadMeta, type Meta } from './data/load'
 import { follow, fromQuery, START, Store, type State } from './state/state'
 import { gestures } from './view/gestures'
+import { Reckoner } from './what/reckoner'
 import { damp, ease } from './world/motion'
 import App from './ui/App.svelte'
 import { HOME, World, type Ends, type Hit } from './world/world'
@@ -62,7 +63,7 @@ function writeStory(world: World, meta: Meta, onward: () => void): (u: number) =
 let losses = 0
 /** What the reader has chosen; it outlives a lost graphics card. */
 let known: Promise<Known> | null = null
-interface Known { meta: Meta; store: Store; library: Library }
+interface Known { meta: Meta; store: Store; library: Library; reckoner: Reckoner }
 /** Milliseconds a pointer has to stay on something. */
 const STAY = 110
 /** What lies under the pointer, and how much of the land lies under the words. */
@@ -78,8 +79,9 @@ async function choice(): Promise<Known> {
   const store = new Store(fromQuery(location.search, meta), meta)
   follow(store, meta, window)
   const library = new Library(meta)
+  const reckoner = new Reckoner(meta)
   mount(App, { target: document.querySelector('#ui')!, props: { meta, store, library, hit, crowded, ends, trouble } })
-  return { meta, store, library }
+  return { meta, store, library, reckoner }
 }
 
 /** One life of the scene, from an empty canvas until the graphics card is lost. */
@@ -106,11 +108,11 @@ async function boot(life: AbortController): Promise<void> {
   const governor = new Governor(asked ?? (phone ? 1 : TOP), phone ? PHONE : DESK)
   known ??= choice()
   known.catch(() => (known = null))
-  const { meta, store, library } = await known
+  const { meta, store, library, reckoner } = await known
   alive()
   camera.aspect = holder.offsetWidth / holder.offsetHeight
   const first = store.get()
-  const world = await World.load(renderer, stage, camera, meta, library, first, LOOKS[governor.level]!.grid)
+  const world = await World.load(renderer, stage, camera, meta, library, reckoner, first, LOOKS[governor.level]!.grid)
   alive()
   let { mode } = first
   root.dataset.mode = mode
@@ -172,7 +174,7 @@ async function boot(life: AbortController): Promise<void> {
     const wanted = store.get()
     if (wanted.country === null) {
       // On the bare planet no country has been drawn yet, and the first one would stop the picture for a moment.
-      await world.show({ ...wanted, country: HOME }, true)
+      await world.show({ ...START, mode: 'map', country: HOME }, true)
       await draw(0)
       await world.show(wanted, true)
     }
@@ -239,7 +241,7 @@ async function boot(life: AbortController): Promise<void> {
     trouble.set(false)
     if (now.country !== was.country && tapped) pointer = null // what the finger was on is not there any more
     // Years that follow one another quickly have no time for a long wave.
-    const hurried = now.year !== was.year && performance.now() - changed < 900
+    const hurried = (now.year !== was.year && performance.now() - changed < 900) || now.spare !== was.spare
     if (now.year !== was.year) changed = performance.now()
     if (now.mode === 'map') {
       mode = 'map'

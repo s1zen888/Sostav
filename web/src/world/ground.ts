@@ -1,8 +1,10 @@
 import { Vector3 } from 'three'
 import { HAS_DATA, loadCells, loadHex, NO_DATA, rowOf, type Cells, type Composition, type Direction, type Meta } from '../data/load'
-import { bend, EMPTY, fill, southward } from './allocate'
+import { GROUPS, type Outcome } from '../what/reckon'
+import { bend, EMPTY, fill, HOLE, southward } from './allocate'
 import type { Home } from './country'
 import { direction, KEEL, KM, R, terrace } from './globe'
+import { byRank, patches, pierce } from './holes'
 import { landSizes } from './places'
 
 const HEX_KM = { 3: 100, 4: 40 } as const
@@ -24,6 +26,8 @@ export class Ground {
   /** cells of every country that has data, in the order of the file */
   readonly owned = new Map<number, Uint32Array>()
   private readonly places = new Map<number, Uint32Array>()
+  /** the same cells in the order in which they are emptied */
+  private ranked: Map<number, Uint32Array> | null = null
 
   constructor(readonly cells: Cells, hex: Uint8Array, readonly grid: 3 | 4, private readonly meta: Meta) {
     const n = (this.count = cells.count)
@@ -59,6 +63,17 @@ export class Ground {
   groups(comp: Composition, orders: Orders, direction: Direction, year: number): Uint8Array {
     const out = new Uint8Array(this.count).fill(EMPTY)
     for (const [c, places] of this.places) fill(comp.of(rowOf(this.meta, c, year)), places, orders.of(direction, c), out)
+    return out
+  }
+
+  /** The same cells after a loss: `gone` has nothing left, the others miss what nobody brings; `renewed` marks what comes from somebody else. */
+  pierced(groups: Uint8Array, { lostBy, shortBy }: Outcome, gone: number | null): { groups: Uint8Array; renewed: Uint8Array } {
+    this.ranked ??= new Map(Array.from(this.owned, ([c, list]) => [c, byRank(list, (n) => patches(this.dirs[n]!.x * R, this.dirs[n]!.y * R, this.dirs[n]!.z * R, n))]))
+    const out = { groups: groups.slice(), renewed: new Uint8Array(this.count) }
+    for (const [c, places] of this.ranked) {
+      if (c === gone) for (const n of places) out.groups[n] = HOLE
+      else if ((c + 1) * GROUPS <= lostBy.length) pierce(out.groups, places, lostBy.subarray(c * GROUPS, (c + 1) * GROUPS), shortBy.subarray(c * GROUPS, (c + 1) * GROUPS), out.renewed)
+    }
     return out
   }
 

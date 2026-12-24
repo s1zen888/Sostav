@@ -14,6 +14,7 @@ const hire = (): Desk => new Worker(new URL('./worker.ts', import.meta.url), { t
 export class Reckoner {
   private desk: Desk | null = null
   private last = 0
+  private asked: { key: string; answer: Promise<Outcome | null> } | null = null
   private readonly waiting = new Map<number, Waiting>()
   private readonly file: (name: string) => Promise<void>
 
@@ -25,8 +26,16 @@ export class Reckoner {
     })
   }
 
-  /** `spare`: how much more the other suppliers can deliver, 0…1. */
-  async ask(what: What, spare: number): Promise<Outcome | null> {
+  /** `spare`: how much more the other suppliers can deliver, 0…1. The scene and the words ask the same question and get one answer. */
+  ask(what: What, spare: number): Promise<Outcome | null> {
+    const key = JSON.stringify([what.who, what.with, what.group, spare])
+    if (this.asked?.key === key) return this.asked.answer
+    const asked = (this.asked = { key, answer: this.answer(what, spare) })
+    asked.answer.catch(() => this.asked === asked && (this.asked = null))
+    return asked.answer
+  }
+
+  private async answer(what: What, spare: number): Promise<Outcome | null> {
     const id = ++this.last
     const { cuts, gone } = this.cuts(what)
     try {

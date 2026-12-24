@@ -6,19 +6,24 @@ import { createLens, type Lens } from '../engine/lens'
 import { LOOKS, TOP, type Look } from '../engine/quality'
 import type { Stage } from '../engine/stage'
 import { cameraAt, closeUp } from '../shot/camera'
-import { START, type State } from '../state/state'
+import { goneIn, START, type State, type What } from '../state/state'
+import { hurt } from '../what/results'
+import { GROUPS, type Outcome } from '../what/reckon'
+import type { Reckoner } from '../what/reckoner'
 import { itemAt, Picker } from '../view/pick'
 import { Spring } from '../view/spring'
 import { apart, Pilot } from '../view/view'
+import { HOLE } from './allocate'
 import { Country, createPaints, lay, type Goods } from './country'
 import { Flows, routes, type Busy } from './flows'
 import { direction as placeOf, globeTurn, R, RAISED_ALTITUDE, wave } from './globe'
 import { Ground, type Orders, type People } from './ground'
+import { byRank, patches, pierce } from './holes'
 import { loadDetail, loadShapes, type Shapes } from './models'
 import { deepest } from './places'
 import { Planet } from './planet'
 import { prism } from './prism'
-import { LONGEST_DELAY } from './turnover'
+import { CHANGE, LONGEST_DELAY } from './turnover'
 
 /** The country of the opening shot. */
 export const HOME = 'AGO'
@@ -26,12 +31,15 @@ export const HOME = 'AGO'
 const [UP, LANDED] = [0.5, 0.74]
 /** While the years play, the wave has to be shorter than a year. */
 const HURRIED = 0.3
+/** The furthest north or south the planet is turned to face a country: beyond it the reader would look at the pole. */
+const FACING = 45
 /** How far a raised country can be dragged aside, degrees. */
 const REACH = 13
 
 interface Kit {
   meta: Meta
   library: Library
+  reckoner: Reckoner
   orders: Orders
   people: People
   shapes: Shapes
@@ -42,14 +50,24 @@ interface Trade {
   direction: Direction
   year: number
   comp: Composition
-  groups: Uint8Array
+  /** what lies in every cell as long as nothing is taken away */
+  whole: Uint8Array
   lifts: Float32Array
+  groups: Uint8Array
+  loss: Loss | null
 }
 
-/** A country drawn on its own. `rise` runs along the same line as the flight: 0.5 = up, 0.74 = landed. */
-interface Live { rig: Country; rise: Spring; leaving: boolean; xy: Float32Array }
+/** The answer to "what if"; `renewed` marks the cells whose goods come from somebody else. */
+interface Loss { what: What; outcome: Outcome; gone: number | null; renewed: Uint8Array }
 
-export type Hit = { kind: 'item'; country: number; group: number } | { kind: 'land'; country: number | null; status: number }
+/** A country drawn on its own. `rise` runs along the same line as the flight: 0.5 = up, 0.74 = landed. */
+interface Live { rig: Country; rise: Spring; leaving: boolean; xy: Float32Array; whole: Uint8Array; renewed: Uint8Array | null }
+
+/** `hole`: the goods are not there any more, `group` is what they were. `gone`: the empty land of the country that is switched off. */
+export type Hit =
+  | { kind: 'item'; country: number; group: number; hole: boolean }
+  | { kind: 'land'; country: number | null; status: number }
+  | { kind: 'gone'; country: number }
 
 /** Where a route ends on the screen, in pixels, and which way it leads there. */
 export interface End { who: number; share: number; x: number; y: number; out: [number, number] }
@@ -57,6 +75,17 @@ export interface End { who: number; share: number; x: number; y: number; out: [n
 /** Ends of all routes, and the places on the screen that the goods take up; `radius` of one item, pixels. */
 export interface Ends { list: End[]; busy: Busy; radius: number }
 
+/** Where on the screen the countries lie that miss most, the first of them first. */
+export interface Marks { list: { who: number; short: number; x: number; y: number; out: [number, number] }[]; land: Float32Array; cell: number }
+
+/** Patches of holes across a raised country. */
+const WAVES = 12
+/** Countries that get a mark. */
+const MARKED = 10
+/** The planet first shows what the countries buy; so many seconds later, with a breath between, the ground opens. */
+const BEFORE_HOLES = CHANGE + LONGEST_DELAY + 0.3
+
+const pause = (seconds: number) => new Promise((r) => setTimeout(r, seconds * 1000))
 const nextFrame = () => new Promise((r) => requestAnimationFrame(r))
 
 export class World {
@@ -70,6 +99,8 @@ export class World {
   private readonly flows: Flows
   /** ends of the routes while the view is at rest, otherwise null; a new object whenever they have changed */
   ends: Ends | null = null
+  /** the same for the countries hurt by a loss, while the whole planet is at rest */
+  marks: Marks | null = null
   /** width and height of the stage, pixels */
   size: [number, number] = [innerWidth, innerHeight]
   private live: Live[] = []
@@ -107,12 +138,12 @@ export class World {
     this.atmosphere()
   }
 
-  static async load(renderer: WebGPURenderer, stage: Stage, camera: PerspectiveCamera, meta: Meta, library: Library, start: State, grid: 3 | 4): Promise<World> {
+  static async load(renderer: WebGPURenderer, stage: Stage, camera: PerspectiveCamera, meta: Meta, library: Library, reckoner: Reckoner, start: State, grid: 3 | 4): Promise<World> {
     const [orders, people, shapes, ground, comp] = await Promise.all([
       loadOrder(meta), loadPop(meta), loadShapes(meta.groups.map((g) => g.id)), Ground.load(grid, meta), library.comp(start.direction, start.year),
     ])
-    const kit = { meta, library, orders, people, shapes }
-    const world = new World(renderer, stage, camera, kit, ground, trade(kit, ground, comp, start.direction, start.year), start)
+    const kit = { meta, library, reckoner, orders, people, shapes }
+    const world = new World(renderer, stage, camera, kit, ground, trade(kit, ground, comp, start.direction, start.year, null), start)
     if (start.mode === 'story') await world.openStory()
     else await world.show(start, true)
     return world
@@ -124,7 +155,7 @@ export class World {
   async show(state: State, atOnce = false, hurried = false): Promise<void> {
     const ticket = ++this.ticket
     const target = this.index(state.country)
-    const { library } = this.kit
+    const { library, reckoner } = this.kit
     this.swapGrid()
     if (atOnce) this.steer(target, true)
     else if (target !== this.target || this.telling) this.steer(target, false)
@@ -133,8 +164,10 @@ export class World {
     else this.lifted.to(1, 1.2)
     this.flows.show(null)
     // Without its partners a country is still worth seeing, without its goods or its shape it is not.
-    const [comp, xy, partners] = await Promise.all([
-      library.comp(state.direction, state.year), target === null ? null : library.slots(state.country!), target === null ? null : library.partners(state.country!).catch(() => null),
+    const { what } = state
+    const [comp, xy, partners, outcome] = await Promise.all([
+      library.comp(state.direction, state.year), target === null ? null : library.slots(state.country!),
+      target === null || what ? null : library.partners(state.country!).catch(() => null), what && reckoner.ask(what, state.spare / 100),
     ]).catch((err: unknown) => {
       if (ticket === this.ticket && target !== null && !this.live.some((l) => l.rig.country === target && !l.leaving)) {
         this.steer(null, false) // nothing would come up under the camera
@@ -142,17 +175,16 @@ export class World {
       }
       throw err
     })
-    if (ticket !== this.ticket) return
-    if (state.direction !== this.trade.direction || state.year !== this.trade.year) {
-      const next = trade(this.kit, this.ground, comp, state.direction, state.year)
+    if (ticket !== this.ticket || (what && !outcome)) return
+    const same = state.direction === this.trade.direction && state.year === this.trade.year
+    const loss = what && { what, outcome: outcome!, gone: this.index(goneIn(what)) }
+    if (loss && target === null && what!.who !== this.trade.loss?.what.who) this.face(this.index(what!.who)!, atOnce)
+    if (!same) {
+      const next = trade(this.kit, this.ground, comp, state.direction, state.year, atOnce ? loss : null)
       if (!atOnce) await nextFrame() // sorting the goods and sending them to the card do not fit into one frame
       if (ticket !== this.ticket) return
-      this.trade = next
-      this.picker.lifts = next.lifts
-      const { lon, lat } = this.pilot.view
-      this.planet.show(next.groups, next.lifts, placeOf(lon, lat), this.now, hurried ? HURRIED : LONGEST_DELAY)
-      for (const l of this.live) l.rig.change(this.goods(l.rig.country, l.xy), this.now, hurried ? HURRIED : LONGEST_DELAY)
-    }
+      this.change(next, hurried, atOnce)
+    } else if ((loss?.outcome ?? null) !== (this.trade.loss?.outcome ?? null)) this.change(pierced(this.trade, this.ground, loss), hurried, atOnce)
     this.choose(target, xy, atOnce)
     const mine = this.live.find((l) => l.rig.country === target)
     if (mine && partners) {
@@ -162,6 +194,36 @@ export class World {
       this.flows.show({ country: mine.rig, box: slot.box, at: slot, all, direction: state.direction, tall: this.camera.aspect < 1 })
     }
     this.dirty = true
+    if (!loss || same || atOnce) return
+    await pause(BEFORE_HOLES)
+    if (ticket === this.ticket) this.change(pierced(this.trade, this.ground, loss), hurried)
+  }
+
+  /** Puts other goods on the planet and on the raised countries. A loss spreads from the country it is about, anything else from where the reader looks. */
+  private change(next: Trade, hurried: boolean, atOnce = false): void {
+    const was = this.trade
+    const begin = atOnce ? this.now - 100 : this.now // long over
+    this.trade = next
+    if (next.lifts !== was.lifts) this.picker.lifts = next.lifts
+    const about = next.loss !== was.loss ? (next.loss ?? was.loss)!.what.who : null
+    const { lon, lat } = about ? this.kit.meta.countries[this.index(about)!]!.slot! : this.pilot.view
+    const spread = hurried ? HURRIED : LONGEST_DELAY
+    this.planet.show(next.groups, next.lifts, placeOf(lon, lat), begin, spread, fresh(next.loss?.renewed, was.loss?.renewed))
+    for (const l of this.live) {
+      const before = l.renewed
+      const goods = this.goods(l)
+      l.rig.change({ ...goods, renewed: fresh(l.renewed, before) }, begin, spread)
+    }
+    this.marks = null
+    this.dirty = true
+  }
+
+  /** Turns the planet so that a country is in the middle. */
+  private face(country: number, atOnce: boolean): void {
+    const { lon, lat } = this.kit.meta.countries[country]!.slot!
+    const to = { lon, lat: Math.max(-FACING, Math.min(FACING, lat)), u: 1, zoom: 1 }
+    if (atOnce) this.pilot.set(to)
+    else this.pilot.fly(to)
   }
 
   /** Puts the opening country in its place, ready for `story`. */
@@ -170,8 +232,8 @@ export class World {
     const { library, meta } = this.kit
     const [comp, xy] = await Promise.all([library.comp(START.direction, START.year), library.slots(HOME)])
     if (ticket !== this.ticket) return
-    if (this.trade.direction !== START.direction || this.trade.year !== START.year) {
-      this.trade = trade(this.kit, this.ground, comp, START.direction, START.year)
+    if (this.trade.direction !== START.direction || this.trade.year !== START.year || this.trade.loss) {
+      this.trade = trade(this.kit, this.ground, comp, START.direction, START.year, null)
       this.settlePlanet()
     }
     const values = comp.of(this.home)
@@ -180,8 +242,9 @@ export class World {
     if (ticket !== this.ticket) return
     const rig = this.rigs[0]!
     this.flows.show(null)
-    this.live = [{ rig, xy, rise: new Spring(1), leaving: false }]
-    rig.take({ country: this.home, slot: meta.countries[this.home]!.slot!, xy }, this.goods(this.home, xy))
+    const home: Live = { rig, xy, rise: new Spring(1), leaving: false, whole: new Uint8Array(), renewed: null }
+    this.live = [home]
+    rig.take({ country: this.home, slot: meta.countries[this.home]!.slot!, xy }, this.goods(home, this.home))
     rig.refine(top, shape)
     this.target = null
     this.telling = true
@@ -206,6 +269,7 @@ export class World {
   resized(): void {
     this.dirty = true
     this.ends = null
+    this.marks = null
     if (this.target !== null && !this.telling && this.pilot.resting) this.pilot.set({ zoom: this.closeness(this.target) })
   }
 
@@ -238,6 +302,8 @@ export class World {
     this.place(dt)
     if (!this.flows.open || !this.pilot.arrived || !this.lifted.resting) this.ends = null
     else this.ends ??= this.project()
+    if (!this.trade.loss || this.target !== null || !this.pilot.arrived || this.live.length || now < this.planet.turnover.end) this.marks = null
+    else this.marks ??= this.mark(this.trade.loss.outcome)
     return true
   }
 
@@ -281,12 +347,15 @@ export class World {
     if (up) {
       const inside = ray.clone().applyMatrix4(up.rig.object.matrix.clone().transpose())
       const n = itemAt(inside, { items: up.rig.items, itemRadius: up.rig.itemRadius, height: R + RAISED_ALTITUDE })
-      return n === null ? null : { kind: 'item', country: up.rig.country, group: up.rig.turnover.groupAt(n, this.now) }
+      if (n === null) return null
+      const group = up.rig.turnover.groupAt(n, this.now)
+      return { kind: 'item', country: up.rig.country, group: group === HOLE ? up.whole[n]! : group, hole: group === HOLE }
     }
     if (this.pilot.view.u < 0.75) return null
     const cell = this.picker.cell(ray)
     if (cell === null) return null
     const country = this.ground.cells.country[cell]!
+    if (country === this.trade.loss?.gone) return { kind: 'gone', country }
     return { kind: 'land', country: country === NO_COUNTRY ? null : country, status: this.ground.cells.status[cell]! }
   }
 
@@ -331,9 +400,9 @@ export class World {
     if (!this.waiting) return
     this.ground = this.waiting
     this.waiting = null
-    this.trade = trade(this.kit, this.ground, this.trade.comp, this.trade.direction, this.trade.year)
+    this.trade = trade(this.kit, this.ground, this.trade.comp, this.trade.direction, this.trade.year, this.trade.loss)
     this.settlePlanet()
-    for (const l of this.live) l.rig.take({ country: l.rig.country, slot: this.kit.meta.countries[l.rig.country]!.slot!, xy: l.xy }, this.goods(l.rig.country, l.xy))
+    for (const l of this.live) l.rig.take({ country: l.rig.country, slot: this.kit.meta.countries[l.rig.country]!.slot!, xy: l.xy }, this.goods(l))
     this.dirty = true
   }
 
@@ -374,6 +443,35 @@ export class World {
     return { list, busy: { land: flat(land), threads: flat(this.flows.threads) }, radius: Math.abs(ax - cx) }
   }
 
+  /** The countries that miss most, as far as they lie on the near side, and the land that is in the way of words. */
+  private mark(outcome: Outcome): Marks {
+    const { meta } = this.kit
+    this.camera.updateMatrixWorld()
+    const turn = this.globe.matrix
+    const eye = this.camera.position
+    const onScreen = (p: Vector3, least: number): [number, number] | null => {
+      p.applyMatrix4(turn)
+      if (p.dot(eye) < least * p.length() * eye.length()) return null
+      p.project(this.camera)
+      return [((p.x + 1) / 2) * this.size[0], ((1 - p.y) / 2) * this.size[1]]
+    }
+    const [cx, cy] = onScreen(eye.clone().applyMatrix4(turn.clone().transpose()).setLength(R), -1)!
+    const list = hurt(outcome, meta, MARKED).flatMap(({ who, short }) => {
+      const { lon, lat } = meta.countries[who]!.slot!
+      const at = onScreen(placeOf(lon, lat).multiplyScalar(R), 0.45)
+      if (!at) return []
+      const far = Math.hypot(at[0] - cx, at[1] - cy) || 1
+      return [{ who, short, x: at[0], y: at[1], out: [(at[0] - cx) / far, (at[1] - cy) / far] as [number, number] }]
+    })
+    const land: number[] = []
+    const { dirs, radii } = this.ground
+    const { to } = this.planet.turnover
+    for (let n = 0; n < dirs.length; n++) if (to[n] !== HOLE) land.push(...(onScreen(dirs[n]!.clone().multiplyScalar(R + 1), 0.2) ?? []))
+    const near = this.camera.position.length() - R
+    const cell = ((radii[0]! / near / 2 / Math.tan((this.camera.fov * Math.PI) / 360)) * this.size[1]) | 0
+    return { list, land: Float32Array.from(land), cell }
+  }
+
   private closeness(country: number): number {
     return closeUp(this.kit.meta.countries[country]!.slot!.box, this.camera.aspect)
   }
@@ -384,10 +482,20 @@ export class World {
     return n < 0 ? null : n
   }
 
-  private goods(country: number, xy: Float32Array): Goods {
-    const { comp, direction, year, groups, lifts } = this.trade
+  /** Goods of a raised country; it remembers what it had before the loss and what others bring now. */
+  private goods(live: Live, country = live.rig.country): Goods {
+    const { comp, direction, year, groups, lifts, loss } = this.trade
     const { meta, orders } = this.kit
-    return { items: lay(comp.of(rowOf(meta, country, year)), xy, orders.of(direction, country)), ...this.ground.homes(country, groups, lifts) }
+    const items = lay(comp.of(rowOf(meta, country, year)), live.xy, orders.of(direction, country))
+    live.whole = items.slice()
+    live.renewed = loss && new Uint8Array(items.length)
+    if (loss?.gone === country) items.fill(HOLE)
+    else if (loss) {
+      const at = (list: Float32Array) => list.subarray(country * GROUPS, (country + 1) * GROUPS)
+      const order = byRank(Array.from(items.keys()), (n) => patches(live.xy[n * 2]! * WAVES, live.xy[n * 2 + 1]! * WAVES, 0, n))
+      pierce(items, order, at(loss.outcome.lostBy), at(loss.outcome.shortBy), live.renewed!)
+    }
+    return { items, ...this.ground.homes(country, groups, lifts) }
   }
 
   private settlePlanet(): void {
@@ -429,8 +537,8 @@ export class World {
         this.live = this.live.filter((l) => l !== lowest)
       }
       const rig = this.rigs.find((r) => !this.live.some((l) => l.rig === r))!
-      rig.take({ country: target, slot: this.kit.meta.countries[target]!.slot!, xy }, this.goods(target, xy))
-      mine = { rig, xy, rise: new Spring(atOnce ? UP : LANDED), leaving: false }
+      mine = { rig, xy, rise: new Spring(atOnce ? UP : LANDED), leaving: false, whole: new Uint8Array(), renewed: null }
+      rig.take({ country: target, slot: this.kit.meta.countries[target]!.slot!, xy }, this.goods(mine, target))
       this.live.push(mine)
     }
     mine.leaving = false
@@ -528,6 +636,17 @@ export class World {
   }
 }
 
-function trade(kit: Kit, ground: Ground, comp: Composition, direction: Direction, year: number): Trade {
-  return { direction, year, comp, groups: ground.groups(comp, kit.orders, direction, year), lifts: ground.lifts(comp, kit.people, year) }
+function trade(kit: Kit, ground: Ground, comp: Composition, direction: Direction, year: number, loss: Omit<Loss, 'renewed'> | null): Trade {
+  const whole = ground.groups(comp, kit.orders, direction, year)
+  return pierced({ direction, year, comp, whole, groups: whole, lifts: ground.lifts(comp, kit.people, year), loss: null }, ground, loss)
 }
+
+/** The same year with other goods missing, or none. */
+function pierced(t: Trade, ground: Ground, loss: Omit<Loss, 'renewed'> | null): Trade {
+  if (!loss) return { ...t, groups: t.whole, loss: null }
+  const { groups, renewed } = ground.pierced(t.whole, loss.outcome, loss.gone)
+  return { ...t, groups, loss: { ...loss, renewed } }
+}
+
+/** Goods that came from somebody else before the change already do not come again. */
+const fresh = (now: Uint8Array | null | undefined, before: Uint8Array | null | undefined): Uint8Array | undefined => (now && before ? now.map((r, n) => (before[n] ? 0 : r)) : now) ?? undefined
