@@ -253,7 +253,7 @@
   }
   .pair::before { background: linear-gradient(0deg, rgb(var(--veil) / 0.94) 0 26%, transparent 40%), linear-gradient(180deg, rgb(var(--veil) / 0.94) 0 22%, transparent 34%); }
   /* Over the shine of the barrels the words at the top need a darker ground. */
-  .story::before { content: ''; position: absolute; inset: 0 0 auto; height: 22vh; opacity: var(--dusk, 0); background: linear-gradient(180deg, rgb(3 12 13 / 0.86) 0 30%, transparent); }
+  .story::before { content: ''; position: absolute; inset: 0 0 auto; height: 22vh; will-change: opacity; opacity: var(--dusk, 0); background: linear-gradient(180deg, rgb(3 12 13 / 0.86) 0 30%, transparent); }
   /* The words of the map wait until the camera has left the barrels. */
   .about, footer { animation: come 0.5s 0.35s both; }
   .facts { display: grid; }

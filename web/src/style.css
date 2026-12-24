@@ -56,7 +56,7 @@ html, body { margin: 0; min-height: 100%; background: var(--water); color: #fff;
 .say b { color: var(--signal); font-weight: 600; }
 .say .onward { margin-top: 0.9em; font: 600 clamp(1.5rem, 2.3vw, 3rem) / 1.1 'Sofia Sans Extra Condensed', sans-serif; }
 .onward button { font: inherit; text-align: left; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; pointer-events: auto; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.2em; }
-.say .sources { margin-top: 2em; max-width: 60ch; font-size: clamp(0.8rem, 0.85vw, 1rem); line-height: 1.4; opacity: 0; pointer-events: auto; }
+.say .sources { margin-top: 2em; max-width: 60ch; font-size: clamp(0.8rem, 0.85vw, 1rem); line-height: 1.4; will-change: opacity; opacity: 0; pointer-events: auto; }
 .say .sources[inert] { pointer-events: none; }
 .sources a { color: inherit; text-underline-offset: 0.2em; }
 .line { display: block; overflow: clip; padding: 0.09em 0.06em 0.07em 0; margin-block: -0.08em; }

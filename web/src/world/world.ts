@@ -466,6 +466,13 @@ export class World {
     else this.pilot.refit(this.fitting)
   }
 
+  /** Does early, a frame for each part, what the later scenes would stop the picture for. */
+  async prepare(supply: Supply): Promise<void> {
+    this.ground.rank()
+    await new Promise(requestAnimationFrame)
+    this.cargo = this.pack(supply)
+  }
+
   /** Asks for the next frame although nothing moves. */
   touch(): void {
     this.dirty = true

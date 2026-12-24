@@ -14,7 +14,7 @@ interface Hook {
       flows: { uTime: { value: number }; still: boolean; level: { value: number; resting: boolean }; cut: { resting: boolean } }
       ground: { cells: { country: ArrayLike<number> } }
       planet: { turnover: { end: number } }
-      live: { rig: { country: number; items: { raised: object }[]; turnover: { to: Uint8Array; end: number }; out: { resting: boolean } } }[]
+      live: { own: { year: number; direction: string } | null; rig: { country: number; items: { raised: object }[]; turnover: { to: Uint8Array; end: number }; out: { resting: boolean } } }[]
       kit: { meta: { countries: { iso3: string }[] } }
     }
   }
@@ -97,11 +97,11 @@ test('Vietnam has a thousand goods in every year', async ({ page }) => {
   await open(page, 'hold=1&p=9.3')
   const years = await page.evaluate(() => [7.7, 8.42, 9.3].map((p) => {
     window.sostav.tell(p)
-    const { live, trade, kit } = window.sostav.world
-    const { rig } = live.find((l) => kit.meta.countries[l.rig.country]!.iso3 === 'VNM')!
+    const { live, kit } = window.sostav.world
+    const { rig, own } = live.find((l) => kit.meta.countries[l.rig.country]!.iso3 === 'VNM')!
     const have = new Map<number, number>()
     rig.turnover.to.forEach((g) => have.set(g, (have.get(g) ?? 0) + 1))
-    return { year: trade.year, all: rig.turnover.to.length, most: Math.max(...have.values()) }
+    return { year: own!.year, all: rig.turnover.to.length, most: Math.max(...have.values()) }
   }))
   expect(years.map((y) => y.all)).toEqual([1000, 1000, 1000])
   expect(years.map((y) => y.year)).toEqual([1995, 2010, 2024])
@@ -109,12 +109,12 @@ test('Vietnam has a thousand goods in every year', async ({ page }) => {
   expect(years[2]!.most).toBe(519)
 })
 
-test('the planet and the words name the same year', async ({ page }) => {
+test('the goods of Vietnam and the words name the same year', async ({ page }) => {
   await open(page, 'hold=1&p=7')
   for (const p of [7, 7.9, 8.4, 8.8, 9.3]) {
     const year = await page.evaluate((p) => {
       window.sostav.tell(p)
-      return window.sostav.world.trade.year
+      return window.sostav.world.live.find((l) => l.own?.direction === 'sells')?.own?.year ?? window.sostav.world.trade.year
     }, p)
     await expect(page.locator('#story [data-fact="year"]')).toHaveText(String(year))
   }

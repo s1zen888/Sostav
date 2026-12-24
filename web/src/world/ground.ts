@@ -82,13 +82,17 @@ export class Ground {
 
   /** The same cells after a loss: `gone` has nothing left, the others miss what nobody brings; `renewed` marks what comes from somebody else. */
   pierced(groups: Uint8Array, { lostBy, shortBy }: Outcome, gone: number | null): { groups: Uint8Array; renewed: Uint8Array } {
-    this.ranked ??= new Map(Array.from(this.owned, ([c, list]) => [c, byRank(list, (n) => patches(this.dirs[n]!.x * R, this.dirs[n]!.y * R, this.dirs[n]!.z * R, n))]))
     const out = { groups: groups.slice(), renewed: new Uint8Array(this.count) }
-    for (const [c, places] of this.ranked) {
+    for (const [c, places] of this.rank()) {
       if (c === gone) for (const n of places) out.groups[n] = HOLE
       else if ((c + 1) * GROUPS <= lostBy.length) pierce(out.groups, places, lostBy.subarray(c * GROUPS, (c + 1) * GROUPS), shortBy.subarray(c * GROUPS, (c + 1) * GROUPS), out.renewed)
     }
     return out
+  }
+
+  /** The order in which the cells of every country become holes. It takes a frame or two to find, so it can be asked for early. */
+  rank(): Map<number, Uint32Array> {
+    return (this.ranked ??= new Map(Array.from(this.owned, ([c, list]) => [c, byRank(list, (n) => patches(this.dirs[n]!.x * R, this.dirs[n]!.y * R, this.dirs[n]!.z * R, n))])))
   }
 
   /** The cells of one country and what lies in them. */

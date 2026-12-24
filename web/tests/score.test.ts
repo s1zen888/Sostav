@@ -37,7 +37,7 @@ test('nothing jumps', () => {
 })
 
 test('every year is shown once, in order', () => {
-  const years = all(7.7, 9.1).map(([, m]) => m.goods.year)
+  const years = all(7.7, 9.1).map(([, m]) => m.year)
   expect([...new Set(years)]).toEqual(Array.from({ length: 30 }, (_, k) => 1995 + k))
   years.slice(1).forEach((y, k) => expect(y).toBeGreaterThanOrEqual(years[k]!))
 })
@@ -85,5 +85,5 @@ test('with less motion every scene is a still picture; the last two are seen fro
   const seen = new Set<string>()
   for (let p = 0; p <= LENGTH; p += 0.05) seen.add(JSON.stringify(moment(stillAt(p), places, 1.6).view))
   expect(seen.size).toBe(6)
-  expect([moment(stillAt(7), places, 1.6).goods.year, moment(stillAt(9), places, 1.6).goods.year]).toEqual([1995, 2024])
+  expect([moment(stillAt(7), places, 1.6).year, moment(stillAt(9), places, 1.6).year]).toEqual([1995, 2024])
 })

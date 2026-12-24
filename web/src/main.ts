@@ -113,6 +113,8 @@ async function boot(life: AbortController): Promise<void> {
     try {
       given = await supply(library, reckoner, meta)
       alive()
+      await world.prepare(given)
+      alive()
       rest = given
       page?.fill(told(rest))
       root.dataset.supplied = 'true'
@@ -167,7 +169,7 @@ async function boot(life: AbortController): Promise<void> {
   const show = (at: number, atOnce = false) => {
     const now = moment(at, places, camera.aspect)
     world.tell(now, rest, atOnce)
-    ended.set(page?.show(at, now.goods.year) ?? false)
+    ended.set(page?.show(at, now.year) ?? false)
     root.dataset.p = at.toFixed(4)
     root.dataset.u = now.view.u.toFixed(5)
   }

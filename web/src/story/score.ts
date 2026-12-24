@@ -43,6 +43,8 @@ export interface Moment {
   view: View & { /** degrees the camera stands lower than usual */ low: number }
   up: readonly Up[]
   goods: Goods
+  /** the year the words name */
+  year: number
   /** goods are on their way from Vietnam to Japan */
   stream: boolean
   /** they have reached Japan */
@@ -64,10 +66,13 @@ const backToChina = track([[12.4, 0], [13.4, 1]])
 
 const now: Goods = { year: START.year, direction: START.direction, what: null }
 
+/** Thirty years of Vietnam. */
+const yearAt = (p: number): number => (p < 6.9 || p >= 9.1 ? START.year : FIRST_YEAR + Math.min(29, Math.max(0, Math.floor(((p - 7.7) / 1.4) * 30))))
+
+/** The planet is out of sight while the years of Vietnam go by, so it waits at the first of them. */
 function goodsAt(p: number): Goods {
   if (p < 6.9 || p >= SCENES[6]!.from) return now
-  if (p < 9.1) return { ...now, year: FIRST_YEAR + Math.min(29, Math.max(0, Math.floor(((p - 7.7) / 1.4) * 30))) }
-  if (p < 11.2) return now
+  if (p < 10.2) return { ...now, year: FIRST_YEAR }
   return { ...now, direction: 'buys', what: p < SCENES[5]!.from ? null : { who: 'CHN' } }
 }
 
@@ -75,16 +80,17 @@ function goodsAt(p: number): Goods {
 export function moment(p: number, { AGO, VNM, JPN, CHN }: Places, aspect: number): Moment {
   const scene = SCENES.findIndex((s) => p < s.to) + 1 || SCENES.length
   const goods = goodsAt(p)
+  const year = yearAt(p)
   if (p <= FLIGHT) {
     const u = p / FLIGHT
-    return { scene: Math.min(3, scene), view: { lon: AGO.lon, lat: AGO.lat, u, zoom: 1, low: 0 }, up: [{ country: 'AGO', rise: u, own: null }], goods, stream: false, arrived: false }
+    return { scene: Math.min(3, scene), view: { lon: AGO.lon, lat: AGO.lat, u, zoom: 1, low: 0 }, up: [{ country: 'AGO', rise: u, own: null }], goods, year, stream: false, arrived: false }
   }
   const [a, b, c] = [turnToVietnam(p), alongTheGoods(p), backToChina(p)]
   const way = (of: (at: Place) => number, last: number) => of(AGO) + (of(VNM) - of(AGO)) * a + (of(JPN) - of(VNM)) * b + (last - of(JPN)) * c
   const [near, nearer] = [closeUp(VNM.box, aspect), closeUp(JPN.box, aspect)]
   const down = 2 * (1 - height(p)) // 0 = over the whole planet, 1 = over a country
   const up: Up[] = []
-  if (vietnam(p) < LANDED) up.push({ country: 'VNM', rise: vietnam(p), own: { year: goods.direction === 'sells' ? goods.year : START.year, direction: 'sells' } })
+  if (vietnam(p) < LANDED) up.push({ country: 'VNM', rise: vietnam(p), own: { year, direction: 'sells' } })
   if (japan(p) < LANDED) up.push({ country: 'JPN', rise: japan(p), own: { year: START.year, direction: 'buys' } })
   return {
     scene,
@@ -92,6 +98,6 @@ export function moment(p: number, { AGO, VNM, JPN, CHN }: Places, aspect: number
       lon: way((at) => at.lon, CHN.lon), lat: way((at) => at.lat, Math.min(NORTHERNMOST, CHN.lat)),
       u: height(p), zoom: 1 + (near + (nearer - near) * b - 1) * down, low: low(p),
     },
-    up, goods, stream: p >= SCENES[4]!.from && p < SCENES[4]!.to, arrived: p >= 11.2,
+    up, goods, year, stream: p >= SCENES[4]!.from && p < SCENES[4]!.to, arrived: p >= 11.2,
   }
 }

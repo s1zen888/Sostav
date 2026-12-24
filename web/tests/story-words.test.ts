@@ -59,5 +59,5 @@ test('all words of a scene stand still long enough to be read, and in its still 
 test('a year other than the last one is never shown without its number', () => {
   const places = { AGO: { lon: 0, lat: 0, box: [1, 1] }, VNM: { lon: 0, lat: 0, box: [1, 1] }, JPN: { lon: 0, lat: 0, box: [1, 1] }, CHN: { lon: 0, lat: 0, box: [1, 1] } } satisfies Places
   const year = cues.find((c) => c.name === 'year')!
-  for (let p = 0; p <= LENGTH; p += 0.01) if (moment(p, places, 1.6).goods.year !== 2024) expect(shown(year, p), `at ${p}`).toBe(1)
+  for (let p = 0; p <= LENGTH; p += 0.01) if (moment(p, places, 1.6).year !== 2024) expect(shown(year, p), `at ${p}`).toBe(1)
 })
