@@ -68,6 +68,11 @@
   })
   let size = $state.raw([innerWidth, innerHeight] as const)
   let asking = $state(false)
+  function ask(): void {
+    if (s.country) return store.set({ what: { who: s.country } })
+    store.set({ mode: 'map' }) // at the end of the story the page would still scroll under the list
+    asking = true
+  }
   let comparing = $state(false)
   /** on a phone the list of an answer shows three countries, or all of them over the planet */
   let whole = $state(false)
@@ -228,7 +233,7 @@
         <div class="row" out:fade={{ duration: 130 }}>
         <Controls direction={s.direction} choose={(direction) => store.set({ mode: 'map', direction })} />
         <Years {meta} {library} year={s.year} direction={s.direction} choose={(year) => store.set({ mode: 'map', year })} />
-        <button class="whatif" onclick={() => (s.country ? store.set({ what: { who: s.country } }) : (asking = true))}>Что если…</button>
+        <button class="whatif" onclick={ask}>Что если…</button>
         </div>
       {/if}
     </footer>

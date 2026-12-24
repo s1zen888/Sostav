@@ -414,6 +414,19 @@ test('Japan chosen while its goods from Vietnam stand out', async ({ page }) => 
   expect(seen).toEqual([['JPN', 0, null]])
 })
 
+test('the list of "what if" at the end does not roll the story back', async ({ page }) => {
+  await open(page)
+  await supplied(page)
+  await page.keyboard.press('End')
+  await page.getByRole('button', { name: 'Что если…' }).click()
+  const list = page.getByRole('button', { name: 'Германия', exact: true }).or(page.getByRole('option', { name: 'Германия', exact: true }))
+  await expect(list.first()).toBeVisible()
+  await page.mouse.move(900, 300)
+  await page.mouse.wheel(0, -4000)
+  await page.waitForTimeout(1200)
+  await expect(list.first()).toBeVisible()
+})
+
 test('five times there and back take no more memory', async ({ page }) => {
   await open(page, 'hold=1&q=3&p=16')
   const pass = () => page.evaluate(async () => {
