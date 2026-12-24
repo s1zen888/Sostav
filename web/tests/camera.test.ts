@@ -55,3 +55,16 @@ test('coming closer to the planet never goes under the ground', () => {
   expect(at(6)).toBeGreaterThan(R + 40)
   expect(at(6)).toBeLessThan(at(3))
 })
+
+test('a lower camera stays well above the ground, with its head up', () => {
+  for (const aspect of [16 / 9, 9 / 19])
+    for (let low = 0; low <= 30; low += 5) {
+      const s = cameraAt(0.5, aspect, subject, 1, low)
+      expect(s.position.length()).toBeGreaterThan(R + 40)
+      const ahead = s.target.clone().sub(s.position).normalize()
+      expect(Math.abs(ahead.dot(s.up))).toBeLessThan(1e-6)
+      expect(s.up.y).toBeGreaterThan(0)
+      expect(s.position.distanceTo(s.target)).toBeCloseTo(cameraAt(0.5, aspect, subject).position.distanceTo(cameraAt(0.5, aspect, subject).target), 6)
+    }
+  expect(cameraAt(0.5, 1.6, subject, 1, 20).position.y).toBeLessThan(cameraAt(0.5, 1.6, subject).position.y)
+})

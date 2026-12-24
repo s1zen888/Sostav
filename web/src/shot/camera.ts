@@ -38,9 +38,9 @@ export function closeUp([wide, tall]: readonly [number, number], aspect: number)
   return Math.min(1.35, Math.max(0.85, Math.min(0.53 / (w * wide), 0.66 / (h * tall))))
 }
 
-/** `zoom` brings the camera closer to the ground: 1 = as in the flight. */
-export function cameraAt(u: number, aspect: number, subject: Subject, zoom = 1): Shot {
-  const e = elevation(u) * rad
+/** `zoom` brings the camera closer to the ground: 1 = as in the flight. `low` lets it look from so many degrees nearer to the horizon. */
+export function cameraAt(u: number, aspect: number, subject: Subject, zoom = 1, low = 0): Shot {
+  const e = (elevation(u) - low) * rad
   const a = azimuth(u) * rad
   const dir = new Vector3(Math.cos(e) * Math.sin(a), Math.sin(e), Math.cos(e) * Math.cos(a))
   const up = new Vector3(-Math.sin(e) * Math.sin(a), Math.cos(e), -Math.sin(e) * Math.cos(a))

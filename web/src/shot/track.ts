@@ -17,6 +17,7 @@ export function track(keys: readonly (readonly [number, number])[]): (x: number)
     if (x >= xs[n - 1]!) return ys[n - 1]!
     let k = 0
     while (x > xs[k + 1]!) k++
+    if (ys[k] === ys[k + 1]) return ys[k]! // exactly, so that rest is rest
     const h = xs[k + 1]! - xs[k]!
     const t = (x - xs[k]!) / h
     const s = 1 - t
