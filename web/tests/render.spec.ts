@@ -13,7 +13,11 @@ async function colours(page: Page): Promise<number> {
   }, png)
 }
 
-const ready = (page: Page) => expect(page.locator('html')).toHaveAttribute('data-ready', 'true', { timeout: 30_000 })
+/** Drawn and faded in: a picture taken during the fade is almost empty. */
+async function ready(page: Page): Promise<void> {
+  await expect(page.locator('html')).toHaveAttribute('data-ready', 'true', { timeout: 30_000 })
+  await expect(page.locator('#stage')).toHaveCSS('opacity', '1')
+}
 
 for (const [query, backend] of [['', 'webgpu'], ['?gl=webgl', 'webgl2']] as const) {
   test(`draws a scene on ${backend}`, async ({ page }) => {

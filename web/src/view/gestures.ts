@@ -1,0 +1,78 @@
+/** A press that moves less than this many pixels chooses, a longer one turns the planet. */
+const SLOP = 6
+
+export interface Hands {
+  /** pixels since the last call */
+  drag(dx: number, dy: number): void
+  release(): void
+  /** how many times closer */
+  zoom(factor: number): void
+  tap(x: number, y: number): void
+  hover(at: null): void
+  hover(x: number, y: number): void
+}
+
+/** Turns what a mouse, a finger or two do on an element into the few things the map understands. */
+export function gestures(place: HTMLElement, on: Hands, signal: AbortSignal): void {
+  const down = new Map<number, { x: number; y: number }>()
+  let start = { x: 0, y: 0 }
+  let kind: 'none' | 'press' | 'drag' | 'pinch' = 'none'
+  const span = () => {
+    const [a, b] = [...down.values()] as [{ x: number; y: number }, { x: number; y: number }]
+    return Math.max(1, Math.hypot(a.x - b.x, a.y - b.y))
+  }
+  const letGo = () => {
+    if (kind === 'drag') on.release()
+  }
+
+  place.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return
+    down.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    place.setPointerCapture?.(e.pointerId)
+    if (down.size === 1) {
+      start = { x: e.clientX, y: e.clientY }
+      kind = 'press'
+    } else {
+      letGo()
+      kind = 'pinch'
+    }
+  }, { signal })
+
+  place.addEventListener('pointermove', (e) => {
+    const was = down.get(e.pointerId)
+    if (!was) {
+      if (e.pointerType === 'mouse' && !down.size) on.hover(e.clientX, e.clientY)
+      return
+    }
+    if (kind === 'pinch' && down.size === 2) {
+      const before = span()
+      down.set(e.pointerId, { x: e.clientX, y: e.clientY })
+      on.zoom(span() / before)
+      return
+    }
+    if (kind === 'press' && Math.hypot(e.clientX - start.x, e.clientY - start.y) >= SLOP) {
+      kind = 'drag'
+      on.hover(null)
+    }
+    if (kind === 'drag') {
+      on.drag(e.clientX - was.x, e.clientY - was.y)
+      down.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    }
+  }, { signal })
+
+  const up = (e: PointerEvent, chosen: boolean) => {
+    if (!down.delete(e.pointerId) || down.size) return // the last finger of a pinch neither taps nor drags
+    letGo()
+    if (kind === 'press' && chosen) on.tap(e.clientX, e.clientY)
+    kind = 'none'
+  }
+  place.addEventListener('pointerup', (e) => up(e, true), { signal })
+  place.addEventListener('pointercancel', (e) => up(e, false), { signal })
+  place.addEventListener('pointerleave', () => down.size || on.hover(null), { signal })
+  place.addEventListener('wheel', (e) => {
+    e.preventDefault()
+    const lines = e.deltaMode === 1 ? 32 : 1
+    // A pinch on a touchpad arrives as a wheel with Ctrl and much smaller numbers.
+    on.zoom(Math.exp(-e.deltaY * lines * (e.ctrlKey ? 0.01 : 0.0016)))
+  }, { signal, passive: false })
+}
