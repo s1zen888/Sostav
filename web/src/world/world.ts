@@ -14,6 +14,7 @@ import { itemAt, Picker } from '../view/pick'
 import { Spring } from '../view/spring'
 import { apart, Pilot } from '../view/view'
 import { HOLE } from './allocate'
+import { damp } from './motion'
 import { Country, createPaints, lay, type Goods } from './country'
 import { seats, type Seats } from './pair'
 import { Flows, routes, type Busy } from './flows'
@@ -175,9 +176,11 @@ export class World {
     this.flows.show(null)
     // Without its partners a country is still worth seeing, without its goods or its shape it is not.
     const { what } = state
-    const [comp, xy, other, partners, outcome] = await Promise.all([
+    const asked = what && reckoner.ask(what, state.spare / 100).then((outcome) => outcome && { what, outcome, gone: this.index(goneIn(what)) })
+    asked?.catch(() => {}) // it is waited for below
+    const [comp, xy, other, partners, early] = await Promise.all([
       library.comp(state.direction, state.year), target === null ? null : library.slots(state.country!), versus === null ? null : library.slots(state.versus!),
-      target === null || versus !== null || what ? null : library.partners(state.country!).catch(() => null), what && reckoner.ask(what, state.spare / 100),
+      target === null || versus !== null || what ? null : library.partners(state.country!).catch(() => null), atOnce ? asked?.catch(() => null) : null, // the page itself says when there is no answer
     ]).catch((err: unknown) => {
       const up = (country: number) => this.live.some((l) => l.rig.country === country && !l.leaving)
       if (ticket === this.ticket && target !== null && !(up(target) && (versus === null || up(versus)))) {
@@ -188,16 +191,17 @@ export class World {
       }
       throw err
     })
-    if (ticket !== this.ticket || (what && !outcome)) return
+    if (ticket !== this.ticket) return
+    const about = this.trade.loss?.what.who
     const same = state.direction === this.trade.direction && state.year === this.trade.year
-    const loss = what && { what, outcome: outcome!, gone: this.index(goneIn(what)) }
-    if (loss && target === null && what!.who !== this.trade.loss?.what.who) this.face(this.index(what!.who)!, atOnce)
+    if (early && target === null && what!.who !== about) this.face(this.index(what!.who)!, true)
     if (!same) {
-      const next = trade(this.kit, this.ground, comp, state.direction, state.year, atOnce ? loss : null)
+      const next = trade(this.kit, this.ground, comp, state.direction, state.year, early ?? null)
       if (!atOnce) await nextFrame() // sorting the goods and sending them to the card do not fit into one frame
       if (ticket !== this.ticket) return
       this.change(next, hurried, atOnce)
-    } else if ((loss?.outcome ?? null) !== (this.trade.loss?.outcome ?? null)) this.change(pierced(this.trade, this.ground, loss), hurried, atOnce)
+    } else if ((atOnce || !what) && (early?.outcome ?? null) !== (this.trade.loss?.outcome ?? null)) this.change(pierced(this.trade, this.ground, early ?? null), hurried, atOnce)
+    const settled = performance.now() + (same ? 0 : BEFORE_HOLES * 1000)
     this.choose([{ country: target, xy }, { country: versus, xy: other }], atOnce)
     const mine = this.live.find((l) => l.rig.country === target)
     if (mine && partners) {
@@ -207,9 +211,13 @@ export class World {
       this.flows.show({ country: mine.rig, box: slot.box, at: slot, all, direction: state.direction, tall: this.camera.aspect < 1 })
     }
     this.dirty = true
-    if (!loss || same || atOnce) return
-    await pause(BEFORE_HOLES)
-    if (ticket === this.ticket) this.change(pierced(this.trade, this.ground, loss), hurried)
+    if (!asked || atOnce) return
+    // First everything the countries buy, for the words speak of that as long as there is no answer; then what is missing.
+    const loss = await asked
+    if (!loss || ticket !== this.ticket) return
+    if (target === null && what!.who !== about) this.face(this.index(what!.who)!, false)
+    if (!same) await pause((settled - performance.now()) / 1000)
+    if (ticket === this.ticket && loss.outcome !== this.trade.loss?.outcome) this.change(pierced(this.trade, this.ground, loss), hurried)
   }
 
   /** Puts other goods on the planet and on the raised countries. A loss spreads from the country it is about, anything else from where the reader looks. */
@@ -287,6 +295,7 @@ export class World {
     if (this.target === null || this.telling) return
     this.sit(this.target, this.versus, 0)
     if (this.pilot.resting) this.pilot.set({ zoom: this.fitting })
+    else this.pilot.refit(this.fitting)
   }
 
   /** Asks for the next frame although nothing moves. */
@@ -305,6 +314,12 @@ export class World {
     springs.forEach((s) => s.step(dt))
     this.pilot.step(dt)
     if (this.pilot.flying) this.plate = this.pilot.view
+    const { crowd } = this
+    if (Math.abs(crowd - this.crowded) < 0.002) this.crowded = crowd
+    else {
+      this.crowded = damp(this.crowded, crowd, 12, dt)
+      moving = true
+    }
     for (const l of this.live) {
       if (!l.rise.resting) moving = true
       l.rise.step(dt)
@@ -382,10 +397,14 @@ export class World {
     return { kind: 'land', country: country === NO_COUNTRY ? null : country, status: this.ground.cells.status[cell]! }
   }
 
-  /** How much of the land lies under the words on the left: 0 = none, 1 = the picture is full. */
-  get crowded(): number {
+  /** How much of the land lies under the words on the left: 0 = none, 1 = the picture is full. It follows the camera softly. */
+  crowded = 0
+
+  private get crowd(): number {
     const { lon, lat, u, zoom } = this.pilot.view
     if (this.telling) return 0
+    // On its way the camera is still as close as the view before needed; only what the reader adds counts.
+    if (this.pilot.flying) return Math.min(1, Math.max(0, this.pilot.goal / this.fitting - 1) / 0.5)
     const slot = this.target === null ? null : this.kit.meta.countries[this.target]!.slot!
     const closer = slot && u < 0.75 ? zoom / this.fitting - 1 : zoom - 1
     const aside = slot && u < 0.75 ? apart({ lon, lat }, this.pair ? this.plate : slot) / REACH : 0

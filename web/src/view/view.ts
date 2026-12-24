@@ -97,6 +97,17 @@ export class Pilot {
     return seconds
   }
 
+  /** The window has another shape: the camera stays on its way, but ends as close as that needs. */
+  refit(zoom: number): void {
+    this.furthest = Math.min(1, zoom)
+    this.zoom.to(Math.log(zoom), 0.5)
+  }
+
+  /** Closeness the camera is on its way to. */
+  get goal(): number {
+    return Math.exp(this.zoom.target)
+  }
+
   /** Keeps the view within `reach` degrees of a place; null lets it go. */
   hold(leash: { lon: number; lat: number; reach: number } | null): void {
     this.leash = leash

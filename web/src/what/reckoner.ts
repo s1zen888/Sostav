@@ -5,7 +5,7 @@ import type { What } from '../state/state'
 import type { Outcome } from './reckon'
 import type { Message, Port, Reply } from './worker'
 
-type Desk = Port<Reply, Message> & { onerror?: ((e: ErrorEvent) => void) | null }
+type Desk = Port<Reply, Message> & { onerror?: ((e: ErrorEvent) => void) | null; terminate?(): void }
 interface Waiting { resolve(o: Outcome | null): void; reject(err: Error): void }
 
 const hire = (): Desk => new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' }) as unknown as Desk
@@ -16,14 +16,21 @@ export class Reckoner {
   private last = 0
   private asked: { key: string; answer: Promise<Outcome | null> } | null = null
   private readonly waiting = new Map<number, Waiting>()
-  private readonly file: (name: string) => Promise<void>
+  private file: (name: string) => Promise<void>
 
-  constructor(private readonly meta: Meta, load: (path: string) => Promise<ArrayBuffer> = bytes, private readonly open: () => Desk = hire) {
-    this.file = remember(async (name) => {
-      const raw = await load(`data/what/${name}.bin`)
-      const countries = meta.traders
+  constructor(private readonly meta: Meta, private readonly load: (path: string) => Promise<ArrayBuffer> = bytes, private readonly open: () => Desk = hire) {
+    this.file = this.files()
+  }
+
+  /** Brings every file to the other thread once. */
+  private files(): (name: string) => Promise<void> {
+    const mine = remember(async (name: string) => {
+      const raw = await this.load(`data/what/${name}.bin`)
+      if (this.file !== mine) throw new Error('Расчёт прервался') // the thread it was for is gone
+      const countries = this.meta.traders
       this.tell(name === 'totals' ? { kind: 'totals', raw, countries } : { kind: 'slice', name, raw, countries }, [raw])
     })
+    return mine
   }
 
   /** `spare`: how much more the other suppliers can deliver, 0…1. The scene and the words ask the same question and get one answer. */
@@ -38,8 +45,10 @@ export class Reckoner {
   private async answer(what: What, spare: number): Promise<Outcome | null> {
     const id = ++this.last
     const { cuts, gone } = this.cuts(what)
+    const { file } = this
     try {
-      await Promise.all(['totals', ...cuts.map((c) => c.name)].map(this.file))
+      await Promise.all(['totals', ...cuts.map((c) => c.name)].map(file))
+      if (this.file !== file) throw new Error('Расчёт прервался')
     } catch (err) {
       if (id !== this.last) return null
       throw err
@@ -62,17 +71,24 @@ export class Reckoner {
     if (!this.desk) {
       this.desk = this.open()
       this.desk.onmessage = ({ data }) => {
+        if ('error' in data) return this.quit(new Error(data.error))
         const w = this.waiting.get(data.id)
         this.waiting.delete(data.id)
-        if (data.id !== this.last) w?.resolve(null)
-        else if ('error' in data) w?.reject(new Error(data.error))
-        else w?.resolve(data.outcome)
+        w?.resolve(data.id === this.last ? data.outcome : null)
       }
-      this.desk.onerror = (e) => {
-        this.waiting.forEach((w) => w.reject(new Error(e.message || 'Расчёт не запустился')))
-        this.waiting.clear()
-      }
+      this.desk.onerror = (e) => this.quit(new Error(e.message || 'Расчёт не запустился'))
     }
     this.desk.postMessage(message, transfer)
+  }
+
+  /** The thread has died or got a broken file: the next question begins anew, with another thread and fresh files. */
+  private quit(why: Error): void {
+    const { desk } = this
+    this.desk = null
+    if (desk) desk.onmessage = desk.onerror = null
+    desk?.terminate?.()
+    this.file = this.files()
+    this.waiting.forEach((w, id) => (id === this.last ? w.reject(why) : w.resolve(null)))
+    this.waiting.clear()
   }
 }

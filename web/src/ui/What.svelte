@@ -44,7 +44,7 @@
 <style>
   p { margin: 0.5em 0 0; }
   b { color: var(--signal); font-weight: 600; }
-  .lead { font: 600 1.45em / 1.1 'Sofia Sans Extra Condensed', sans-serif; margin-top: 0.5em; }
+  .lead { font: 600 1.45em / 1.1 'Sofia Sans Extra Condensed', sans-serif; margin-top: 0.5em; min-height: 2.2em; } /* two lines, or the list would jump with the slider */
   .tabs { display: flex; gap: 1.2em; }
   .tabs button { opacity: 0.8; padding-bottom: 0.15em; background: linear-gradient(#fff, #fff) 0 100% / 0 1px no-repeat; transition: background-size 0.35s cubic-bezier(0.2, 0.8, 0.2, 1); }
   .tabs button[aria-pressed='true'] { opacity: 1; background-size: 100% 1px; }
@@ -59,7 +59,17 @@
   @media (max-aspect-ratio: 1) {
     p { margin-top: 0.3em; }
     .lead { font-size: 1.25em; }
+  }
+  @media (max-aspect-ratio: 1), (max-height: 700px) {
     ol:not(.whole) li:nth-child(n + 4), .note:not(.whole) { display: none; }
     .more { display: block; margin-top: 0.2em; text-decoration: underline; text-underline-offset: 0.2em; }
+  }
+  @media (min-aspect-ratio: 1) and (max-height: 700px) {
+    .whole { width: 62vw; max-width: none; }
+    ol.whole { columns: 2; column-gap: 1.5em; }
+    .lead { font-size: 1.3em; }
+  }
+  @media (min-aspect-ratio: 1) and (max-height: 480px) {
+    .lead { min-height: 0; }
   }
 </style>

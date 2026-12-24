@@ -198,7 +198,7 @@ test('a second country that did not load leaves the first one', async ({ page })
   expect(await raised(page)).toEqual({ UZB: 1000, FRA: 1000 })
 })
 
-for (const [width, height] of [[1280, 720], [1024, 768], [390, 844]] as const)
+for (const [width, height] of [[1280, 720], [1024, 768], [1366, 620], [960, 540], [844, 390], [390, 844]] as const)
   test(`names and numbers of two countries have room on ${width}×${height}`, async ({ page }) => {
     await page.setViewportSize({ width, height })
     for (const query of ['c=UZB&v=KAZ', 'c=ARE&v=PNG', 'c=RUS&v=SGP']) {
@@ -221,3 +221,52 @@ for (const [width, height] of [[1280, 720], [1024, 768], [390, 844]] as const)
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
     }
   })
+
+test('nothing darkens the picture while a comparison opens', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 620 })
+  await open(page, 'c=UZB')
+  await rest(page, 1)
+  const most = await page.evaluate(async () => {
+    const { store, world } = window.sostav as unknown as { store: { set(p: object): void }; world: { crowded: number } }
+    let most = 0
+    store.set({ versus: 'KAZ' })
+    for (const end = performance.now() + 1500; performance.now() < end; ) {
+      await new Promise(requestAnimationFrame)
+      most = Math.max(most, world.crowded)
+    }
+    return most
+  })
+  expect(most).toBeLessThan(0.1)
+})
+
+test('a window that turns while a comparison opens gets the closeness of its new shape', async ({ page }) => {
+  await open(page, 'c=UZB')
+  await rest(page, 1)
+  await set(page, { versus: 'KAZ' })
+  await page.waitForTimeout(400)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await rest(page, 2)
+  const { zoom, wanted } = await page.evaluate(() => {
+    const world = window.sostav.world as unknown as { pilot: { view: { zoom: number } }; pair: { zoom: number } }
+    return { zoom: world.pilot.view.zoom, wanted: world.pair.zoom }
+  })
+  expect(zoom).toBeCloseTo(wanted, 3)
+})
+
+test('pointing at the bare land of a country without data breaks nothing', async ({ page }) => {
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  await open(page, 'c=ISR&v=PSE&y=1995')
+  await rest(page, 2)
+  const at = await page.evaluate(() => {
+    const { world } = window.sostav
+    for (let x = 700; x < 1250; x += 6) for (let y = 150; y < 560; y += 6) if (world.hit(x, y)?.group === 255) return [x, y] as const
+    return null
+  })
+  expect(at).not.toBeNull()
+  await page.mouse.move(...at!)
+  await page.waitForTimeout(500)
+  await expect(page.getByRole('heading', { name: 'Палестина' })).toBeVisible()
+  await expect(words(page)).toContainText('Нет данных')
+  expect(errors).toEqual([])
+})

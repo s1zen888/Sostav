@@ -424,7 +424,7 @@ test('the colour of a loss is nowhere else', async ({ page }) => {
   for (const t of texts) expect(t).toMatch(/\d.*(%|\$)$/) // figures only
 })
 
-for (const [width, height] of [[1280, 720], [1920, 1080], [390, 844]] as const)
+for (const [width, height] of [[1280, 720], [1920, 1080], [1366, 620], [960, 540], [844, 390], [390, 844]] as const)
   test(`the answer has room on ${width}×${height}`, async ({ page }) => {
     await page.setViewportSize({ width, height })
     for (const query of ['x=CHN', 'x=ARE-COD', 'x=PNG.chemicals', 'x=CHN&c=KAZ']) {
@@ -436,11 +436,17 @@ for (const [width, height] of [[1280, 720], [1920, 1080], [390, 844]] as const)
       expect(name!.y, `${query}: the headline begins below the header`).toBeGreaterThanOrEqual(header.y + header.height - 2)
       expect(row!.y + row!.height, `${query}: the row is on the screen`).toBeLessThanOrEqual(height)
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+      const more = page.getByRole('button', { name: 'Все 10' })
+      if (!(await more.isVisible())) continue
+      await more.click()
+      await expect(page.locator('.about li')).toHaveCount(10)
+      const open10 = (await page.locator('.about').boundingBox())!
+      expect(open10.y + open10.height, `${query}: the whole list ends above the row`).toBeLessThanOrEqual(row!.y)
     }
   })
 
 test('white and yellow can be read on the water', async ({ page }) => {
-  for (const [width, height] of [[1280, 720], [390, 844]] as const) {
+  for (const [width, height] of [[1280, 720], [960, 540], [390, 844]] as const) {
     await page.setViewportSize({ width, height })
     await open(page, 'x=CHN')
     await expect(page.locator('.marks b').first()).toBeVisible({ timeout: 9000 })
@@ -469,5 +475,138 @@ test('white and yellow can be read on the water', async ({ page }) => {
     }, [picture, boxes] as const)
     expect(worst.length).toBeGreaterThan(8)
     for (const { text, ratio } of worst) expect(ratio, `${width}: ${text}`).toBeGreaterThanOrEqual(4.5)
+  }
+})
+
+test('the words of an answer leave where they stood', async ({ page }) => {
+  await open(page, 'x=CHN')
+  await expect(page.locator('.about li')).toHaveCount(10)
+  await page.waitForTimeout(900)
+  const seen = await page.evaluate(async () => {
+    const list = document.querySelector('.about ol')!
+    const name = document.querySelector('.about h2 .name')!
+    const ask = document.querySelector('.ask')!
+    const at = () => [list, name, ask].map((e) => (e.isConnected ? `${Math.round(e.getBoundingClientRect().top)} ${getComputedStyle(e).fontSize}` : null))
+    const [before, all] = [at(), [new Set<string>(), new Set<string>(), new Set<string>()]]
+    ;(list.querySelector('li:nth-child(2) button') as HTMLElement).click()
+    for (const end = performance.now() + 215; performance.now() < end; ) { // the name is behind its edge then
+      await new Promise(requestAnimationFrame)
+      at().forEach((v, k) => v && all[k]!.add(v))
+    }
+    return { before, all: all.map((s) => [...s]) }
+  })
+  seen.all.forEach((v, k) => expect(v).toEqual([seen.before[k]]))
+})
+
+test('the list keeps its place while the slider moves', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 })
+  await open(page, 'x=CHN')
+  const tops = new Set<number>()
+  for (let spare = 0; spare <= 50; spare += 5) {
+    await page.evaluate((spare) => window.sostav.store.set({ spare }), spare)
+    await expect(page.locator('.caution')).toContainText(`Замена в ${spare}%`)
+    await page.waitForTimeout(60)
+    tops.add(Math.round((await page.locator('.about ol').boundingBox())!.y))
+  }
+  expect(tops.size).toBe(1)
+})
+
+test('the row of questions and the row of years take turns softly', async ({ page }) => {
+  await open(page, 'c=VNM')
+  const both = await page.evaluate(async () => {
+    window.sostav.store.set({ what: { who: 'CHN' } })
+    let most = 0
+    for (const end = performance.now() + 400; performance.now() < end; ) {
+      await new Promise(requestAnimationFrame)
+      most = Math.max(most, document.querySelectorAll('footer > *').length)
+    }
+    return { most, height: document.querySelector('footer')!.getBoundingClientRect().height, left: document.querySelectorAll('footer > *').length }
+  })
+  expect(both.most).toBe(2) // the old one fades out over the new one
+  expect(both.left).toBe(1)
+})
+
+test('without the slice the words are about the map that is shown', async ({ page }) => {
+  await open(page, 'y=1995')
+  await page.route('**/data/what/CHN.bin', (r) => r.abort())
+  await page.evaluate(() => window.sostav.store.set({ what: { who: 'CHN' } }))
+  await expect(about(page)).toContainText('Данные не загрузились')
+  await expect(heading(page, 'Что покупают страны')).toBeVisible()
+  await expect.poll(() => page.evaluate(() => { const { direction, year, loss } = (window.sostav.world as unknown as { trade: { direction: string; year: number; loss: unknown } }).trade; return { direction, year, loss } })).toEqual({ direction: 'buys', year: 2024, loss: null })
+})
+
+test('a link whose slice does not load still opens the planet, and it can be asked for again', async ({ page }) => {
+  await page.route('**/data/what/CHN.bin', (r) => r.abort())
+  await open(page, 'x=CHN')
+  await expect(about(page)).toContainText('Данные не загрузились')
+  await page.unroute('**/data/what/CHN.bin')
+  await page.getByRole('button', { name: 'Повторить' }).click()
+  await expect(heading(page, 'Минус Китай')).toBeVisible()
+  await expect.poll(() => page.evaluate(() => !!(window.sostav.world as unknown as { trade: { loss: unknown } }).trade.loss)).toBe(true)
+})
+
+test('the opened list stays open while the slider moves, and closes with the next question', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 620 })
+  await open(page, 'x=CHN')
+  await page.getByRole('button', { name: 'Все 10' }).click()
+  await page.evaluate(() => window.sostav.store.set({ spare: 30 }))
+  await expect(page.locator('.caution')).toContainText('Замена в 30%')
+  await expect(page.locator('.about li').nth(9)).toBeVisible()
+  await page.evaluate(() => window.sostav.store.set({ what: { who: 'USA' } }))
+  await expect(heading(page, 'Минус США')).toBeVisible()
+  await expect(page.locator('.about li').nth(9)).toBeHidden()
+})
+
+test('a finger on the empty land hides the answer only until it touches the sea or asks something else', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+  const page = await context.newPage()
+  await open(page, 'x=CHN')
+  await page.waitForTimeout(1200)
+  const find = (kind: string | null) => page.evaluate((kind) => {
+    const { world } = window.sostav as unknown as { world: { hit(x: number, y: number): { kind: string } | null } }
+    for (let y = 440; y < 620; y += 5) for (let x = 20; x < 370; x += 5) if ((world.hit(x, y)?.kind ?? null) === kind && [[-6, 0], [6, 0], [0, 6], [0, -6]].every(([a, b]) => (world.hit(x + a!, y + b!)?.kind ?? null) === kind)) return [x, y] as const
+    return null
+  }, kind)
+  const [land, sea] = [(await find('gone'))!, (await find(null))!]
+  await page.touchscreen.tap(...land)
+  await expect(heading(page, 'Китай')).toBeVisible()
+  await page.touchscreen.tap(...sea)
+  await expect(heading(page, 'Минус Китай')).toBeVisible()
+  await page.waitForTimeout(600)
+  await page.touchscreen.tap(...land)
+  await expect(heading(page, 'Китай')).toBeVisible()
+  await page.evaluate(() => window.sostav.store.set({ what: { who: 'USA' } }))
+  await expect(heading(page, 'Минус США')).toBeVisible()
+  await page.waitForTimeout(2500)
+  await expect(heading(page, 'Минус США')).toBeVisible()
+  await context.close()
+})
+
+test('the headline of an answer follows the turning of a phone', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await open(page, 'x=CHN')
+  await page.setViewportSize({ width: 844, height: 390 })
+  await page.waitForTimeout(900)
+  const [name, header] = await Promise.all(['.about h2 .name', '.ui header'].map(async (s) => (await page.locator(s).boundingBox())!))
+  expect(name!.y).toBeGreaterThanOrEqual(header!.y + header!.height - 6)
+})
+
+test('on a phone the words of an answer do not lie on a tall country', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  for (const query of ['x=CHN&c=VNM', 'x=CHN&c=CHL']) {
+    await open(page, query)
+    await page.waitForTimeout(1500)
+    const covered = await page.evaluate(() => {
+      const { world } = window.sostav as unknown as { world: { hit(x: number, y: number): object | null } }
+      let covered = 0
+      for (const p of document.querySelectorAll('.about p')) {
+        const { left, right, top, bottom } = p.getBoundingClientRect()
+        for (let x = left; x < right; x += 5) for (let y = top; y < bottom; y += 5) if (world.hit(x, y)) covered++
+      }
+      return covered
+    })
+    expect(covered, query).toBe(0)
+    const [words, row] = await Promise.all(['.caution', '.ui footer'].map(async (s) => (await page.locator(s).boundingBox())!))
+    expect(words!.y + words!.height, query).toBeLessThanOrEqual(row!.y)
   }
 })

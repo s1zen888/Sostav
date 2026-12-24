@@ -1,5 +1,6 @@
-// Films a visit to the site: the opening flight, Uzbekistan, what it buys, 1995–2024, Vietnam. Every frame is drawn in its
-// own time, however long it takes, so the film runs at an even 60 fps on any card. The pointer is drawn for the film only.
+// Films a visit to the map: the world without China, how much the other suppliers can deliver, Vietnam without China, then
+// Uzbekistan beside Kazakhstan, 1995–2024. Every frame is drawn in its own time, however long it takes, so the film runs at
+// an even 60 fps on any card. The pointer is drawn for the film only.
 // Usage: node scripts/video.mjs <out.mp4> [WxH] [one frame of how many, for a quick look]
 import { spawn } from 'node:child_process'
 import { chromium } from '@playwright/test'
@@ -13,7 +14,7 @@ const browser = await chromium.launch({ channel: 'msedge', args: ['--enable-unsa
 const page = await browser.newPage({ viewport: { width, height } })
 page.on('pageerror', (e) => { console.log('pageerror', e.stack?.slice(0, 900)); process.exit(1) })
 await page.clock.install()
-await page.goto('http://127.0.0.1:5190/?q=3')
+await page.goto('http://127.0.0.1:5190/?q=3&y=2024')
 await page.waitForSelector('html[data-ready][data-fine]', { timeout: 25000, state: 'attached' })
 await page.waitForTimeout(1500)
 await page.clock.pauseAt(new Date(Date.now() + 1000))
@@ -89,36 +90,66 @@ async function choose(end, iso3) {
   await press()
 }
 
-const length = await page.evaluate(() => document.documentElement.scrollHeight - document.getElementById('stage').clientHeight)
-await until(0.7)
-await until(9.3, (t) => page.evaluate((y) => scrollTo(0, y), length * (t + (soft(t) - t) * 0.5)))
-await until(10.3)
-await glide(10.9, [width * 0.78, height * 0.42])
-await drag(12, -width * 0.17, height * 0.04)
-await until(12.6)
-await choose(13, 'UZB')
-await until(17)
-await glide(17.6, await middle(page.getByRole('button', { name: 'Покупает' })))
+const button = (name) => page.getByRole('button', { name, exact: true })
+/** Types a name into the open list, letter by letter, and takes the first country. */
+async function type(end, text) {
+  for (const letter of text) {
+    await page.keyboard.type(letter)
+    await until(clock + 0.14)
+  }
+  await until(end)
+  await page.keyboard.press('Enter')
+}
+/** Frames go by while the other thread reckons, so its answers are waited for in real time. */
+const answered = async () => {
+  for (let k = 0; k < 12; k++) {
+    await page.waitForTimeout(35)
+    await frame()
+  }
+}
+
+await until(1.4)
+await glide(2, await middle(button('Что если…')))
 await press()
-await until(21)
-await glide(21.4, await middle(page.getByRole('button', { name: 'Продаёт' })))
-await press()
-await until(22.2)
-const years = await page.getByRole('slider').boundingBox()
-await glide(22.8, [years.x + years.width - 12, years.y + years.height / 2])
+await until(2.6)
+await type(4, 'кита')
+await answered()
+await until(9)
+const spare = await page.getByRole('slider', { name: "Замена от других" }).boundingBox()
+const [left, wide, level] = [spare.x + 7, spare.width - 14, spare.y + spare.height / 2]
+await glide(9.8, [left + wide * 0.2, level])
 await page.mouse.down()
-await until(24.4, (t) => mouse(years.x + years.width - 12 - (years.width - 24) * soft(t), years.y + years.height / 2))
-await until(24.8)
-await until(31.6, (t) => mouse(years.x + 12 + (years.width - 24) * t, years.y + years.height / 2))
+await until(12.2, (t) => mouse(left + wide * (0.2 + 0.8 * soft(t)), level))
+await until(13)
+await until(14.6, (t) => mouse(left + wide * (1 - 0.8 * soft(t)), level))
 await page.mouse.up()
-await until(32.2)
-await glide(32.6, await middle(page.getByRole('button', { name: 'Вся планета' })))
+await answered()
+await until(15.4)
+await choose(16.1, 'VNM')
+await until(20.5)
+await glide(21.1, await middle(button('Закрыть')))
 await press()
-await until(34)
-await glide(34.3, [width * 0.68, height * 0.4])
-await drag(34.9, -width * 0.1, -height * 0.1)
-await until(35.6)
-await choose(36, 'VNM')
+await until(22)
+await glide(22.5, await middle(button('Вся планета')))
+await press()
+await until(24)
+await choose(24.6, 'UZB')
+await until(27)
+await glide(27.5, await middle(button('Сравнить с…')))
+await press()
+await until(28)
+await type(29.2, 'каза')
+await until(30.8)
+await glide(31.3, await middle(button('Продаёт')))
+await press()
+await until(33)
+const years = await page.getByRole('slider').boundingBox()
+await glide(33.5, [years.x + years.width - 12, years.y + years.height / 2])
+await page.mouse.down()
+await until(34.7, (t) => mouse(years.x + years.width - 12 - (years.width - 24) * soft(t), years.y + years.height / 2))
+await until(35)
+await until(39.4, (t) => mouse(years.x + 12 + (years.width - 24) * t, years.y + years.height / 2))
+await page.mouse.up()
 await until(SECONDS)
 film.stdin.end()
 await new Promise((r) => film.once('close', r))

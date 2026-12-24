@@ -173,3 +173,20 @@ test('the wheel in flight changes the closeness only', () => {
   expect(p.view.lat).toBeCloseTo(21.9, 2)
   expect(p.view.zoom).toBeGreaterThan(1.3)
 })
+
+test('when the window turns in the middle of a flight, the camera arrives as close as the new shape needs', () => {
+  const p = new Pilot({ lon: 0, lat: 0, u: 1, zoom: 1 })
+  p.fly({ lon: 60, lat: 40, u: 0.5, zoom: 0.93 })
+  for (let k = 0; k < 20; k++) p.step(1 / 60)
+  const { zoom, lon } = p.view
+  p.refit(0.68)
+  p.step(1 / 60)
+  expect(Math.abs(p.view.zoom - zoom)).toBeLessThan(0.02)
+  expect(p.view.lon).toBeGreaterThan(lon)
+  for (let k = 0; k < 240; k++) p.step(1 / 60)
+  expect(p.view.zoom).toBeCloseTo(0.68, 3)
+  expect(p.view.lon).toBeCloseTo(60, 2)
+  p.closer(0.1)
+  for (let k = 0; k < 240; k++) p.step(1 / 60)
+  expect(p.view.zoom).toBeCloseTo(0.68, 3)
+})

@@ -150,3 +150,39 @@ test('a file that did not load can be asked for again', async () => {
   broken = false
   expect((await reckoner.ask({ who: 'CHN' }, 0.1))!.world.lost).toBeGreaterThan(3000)
 })
+
+/** The first thread dies, the next one works. `when`: at its first message, or as soon as it is there. */
+function mortal(when: 'told' | 'born'): { open: () => Port<Reply, Message>; opened: () => number } {
+  const alive = wire()
+  let opened = 0
+  const open = () => {
+    if (opened++) return alive.open()
+    const dead = { onmessage: null, onerror: null as ((e: ErrorEvent) => void) | null, postMessage: () => when === 'told' && die() }
+    const die = () => setTimeout(() => dead.onerror?.({ message: '' } as ErrorEvent))
+    if (when === 'born') die()
+    return dead
+  }
+  return { open, opened: () => opened }
+}
+
+for (const when of ['told', 'born'] as const)
+  test(`a thread that has died (${when}) says so, and the next question gets a new one`, async () => {
+    const { open, opened } = mortal(when)
+    const reckoner = new Reckoner(meta, async (path) => { if (path.includes('CHN')) await new Promise((r) => setTimeout(r, 30)); return file(path) }, open)
+    let failures = 0
+    for (let k = 0; k < 3; k++) {
+      const answer = await reckoner.ask({ who: 'CHN' }, 0.1).catch(() => void failures++)
+      if (answer) break
+    }
+    expect((await reckoner.ask({ who: 'CHN' }, 0.1))!.world.lost).toBeGreaterThan(3000)
+    expect(failures).toBeLessThan(2)
+    expect(opened()).toBe(2)
+  }, 3000)
+
+test('a file that came broken is fetched anew', async () => {
+  let broken = true
+  const reckoner = new Reckoner(meta, async (path) => (broken && path.includes('CHN') ? new TextEncoder().encode('<html>Войдите в сеть</html>').buffer as ArrayBuffer : file(path)), wire().open)
+  await expect(reckoner.ask({ who: 'CHN' }, 0.1)).rejects.toThrow()
+  broken = false
+  expect((await reckoner.ask({ who: 'CHN' }, 0.1))!.world.lost).toBeGreaterThan(3000)
+}, 3000)

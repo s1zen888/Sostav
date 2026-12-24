@@ -74,6 +74,9 @@
   .sum { margin: 0; font: 600 1.7em / 1.05 'Sofia Sans Extra Condensed', sans-serif; }
   button { margin-top: 0.25em; font-size: 0.88em; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.25em; }
   .source { margin-left: 1.6em; font-size: 0.8em; }
+  @media (min-aspect-ratio: 1) and (max-height: 480px) {
+    .one { bottom: 17vh; }
+  }
   @media (max-aspect-ratio: 1) {
     .one, .one + .one { inset: var(--from, 8.2%) var(--side) auto; display: block; }
     .words { min-height: 0; margin-top: 0.3em; line-height: 1.25; }

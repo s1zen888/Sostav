@@ -18,8 +18,13 @@ export function serve(port: Port<Message, Reply>): void {
   let totals: Totals | undefined
   const slices = new Map<string, Slice>()
   port.onmessage = ({ data: m }) => {
-    if (m.kind === 'totals') totals = parseTotals(m.raw, m.countries)
-    else if (m.kind === 'slice') slices.set(m.name, parseSlice(m.raw, m.countries))
+    if (m.kind !== 'ask')
+      try {
+        if (m.kind === 'totals') totals = parseTotals(m.raw, m.countries)
+        else slices.set(m.name, parseSlice(m.raw, m.countries))
+      } catch {
+        // Not one of our files. It stays missing, and the next question says so.
+      }
     else
       try {
         const outcome = reckon(totals!, m.cuts.map(({ name, to, group }) => ({ seller: slices.get(name)!, to, group })), m.gone, m.spare)

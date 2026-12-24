@@ -10,6 +10,7 @@ import { loadMeta, type Meta } from './data/load'
 import { follow, fromQuery, START, Store, type State } from './state/state'
 import { gestures } from './view/gestures'
 import { Reckoner } from './what/reckoner'
+import { EMPTY } from './world/allocate'
 import { damp, ease } from './world/motion'
 import App from './ui/App.svelte'
 import { HOME, World, type Ends, type Hit, type Marks } from './world/world'
@@ -241,7 +242,7 @@ async function boot(life: AbortController): Promise<void> {
     const mine = ++turns
     const now = store.get()
     trouble.set(false)
-    if (now.country !== was.country && tapped) pointer = null // what the finger was on is not there any more
+    if ((now.country !== was.country || now.what !== was.what) && tapped) pointer = null // what the finger was on is not there any more
     // Years that follow one another quickly have no time for a long wave.
     const hurried = (now.year !== was.year && performance.now() - changed < 900) || now.spare !== was.spare
     if (now.year !== was.year) changed = performance.now()
@@ -287,7 +288,8 @@ async function boot(life: AbortController): Promise<void> {
   life.signal.addEventListener('abort', () => clearTimeout(settling))
   /** Tells the words and the goods what the pointer is on. One on its way to somewhere else says nothing, only what it stays on counts. */
   const point = () => {
-    const now = mode === 'map' && pointer ? world.hit(...pointer) : null
+    const at = mode === 'map' && pointer ? world.hit(...pointer) : null
+    const now = at?.kind === 'item' && at.group === EMPTY ? null : at // bare land has nothing to tell
     const key = JSON.stringify(now)
     if (key === under) return
     under = key
@@ -316,7 +318,10 @@ async function boot(life: AbortController): Promise<void> {
       } else if (at) {
         pointer = [x, y] // a finger has no hover
         tapped = true
-      } else if (mode === 'map' && world.still) store.set(store.get().versus ? { versus: null } : { country: null })
+      } else {
+        if (tapped) pointer = null
+        if (mode === 'map' && world.still) store.set(store.get().versus ? { versus: null } : { country: null })
+      }
       stale = true
     },
     hover: (x: number | null, y?: number) => {

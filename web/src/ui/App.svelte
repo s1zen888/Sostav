@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte'
   import type { Readable } from 'svelte/store'
   import { fade } from 'svelte/transition'
   import type { Library } from '../data/library'
@@ -65,12 +66,14 @@
     )
     return () => (current = false)
   })
+  let size = $state.raw([innerWidth, innerHeight] as const)
   let asking = $state(false)
   let comparing = $state(false)
   /** on a phone the list of an answer shows three countries, or all of them over the planet */
   let whole = $state(false)
+  const question = $derived(s.what)
   $effect(() => {
-    void s.what
+    void question
     whole = false
   })
   const biggest = $derived.by(() => loaded?.comp ?? null)
@@ -127,15 +130,25 @@
   const about = $derived(chosen ?? (under?.status === 0 ? under.country : null))
   const loss = $derived.by(() => answered && about !== null && about < meta.traders ? lossOf(answered.outcome, about, meta) : null)
   const pointed = $derived.by(() => $hit?.kind === 'item' && chosen !== null && values ? { good: meta.groups[$hit.group]!.ru, part: values[$hit.group]! / values.reduce((a, b) => a + b, 0), short: answered?.outcome.shortBy[chosen * GROUPS + $hit.group] ?? 0 } : null)
+  /** An answer has its words higher up. They move there when the ones before have gone, and the new ones wait for that. */
+  const place = $derived(answered ? (chosen === null ? 'asked' : 'hurt') : '')
+  let stood = ''
+  const wait = () => {
+    const moves = place !== stood
+    stood = place
+    return moves ? '0.24s' : '0.11s'
+  }
   /** Another subject comes in softly; the same one in another year only changes its numbers. */
   const topic = $derived.by(() => (pointed ? pointed.good : `${gone ?? ''} ${answered ? titleOf(answered.what, meta) : ''} ${chosen ?? under?.country ?? under?.status ?? ''} ${loaded?.state.direction ?? ''}`))
 </script>
+
+<svelte:window onresize={() => (size = [innerWidth, innerHeight])} />
 
 {#snippet lost()}
   <p class="trouble">Данные не загрузились. Проверьте интернет. <button onclick={again}>Повторить</button></p>
 {/snippet}
 
-<div class={['ui', s.mode, answered && chosen === null && 'asked', whole && 'whole', second !== null && 'pair']} style:--crowded={$crowded}>
+<div class={['ui', s.mode, place, whole && 'whole', second !== null && 'pair']} style:--crowded={$crowded}>
   <header>
     <button class="brand" onclick={() => (s.mode === 'story' ? scrollTo({ top: 0, behavior: 'smooth' }) : store.set({ ...START }))}>Состав</button>
     {#if s.mode === 'story'}
@@ -165,10 +178,10 @@
       {#if failed || $trouble}{@render lost()}{/if}
     {:else}
     <section class="about" aria-live="polite">
-      <Name text={name} room={answered && chosen === null && innerWidth > innerHeight ? [0.19, 0.15] : null} />
+      <Name text={name} room={answered && size[0] > size[1] ? (chosen === null ? (size[1] <= 480 ? [0.13, 0.13] : [0.19, 0.15]) : size[1] <= 700 ? (size[1] <= 480 ? [0.2, 0.16] : [0.28, 0.18]) : null) : null} />
       <div class="facts">
         {#key topic}
-          <div class="words" out:fade={{ duration: 130 }}>
+          <div class="words" style:--wait={untrack(wait)} out:fade={{ duration: 130 }}>
             {#if pointed}
               <Hover {...pointed} />
             {:else if gone !== null}
@@ -189,17 +202,19 @@
           </div>
         {/key}
       </div>
-      {#if answered}<p class="source caution">{caution(answered.spare)} BACI, редакция HS92, в ценах 2024 года</p>{/if}
+      {#if answered}<p class="source caution" out:fade={{ duration: 130 }}>{caution(answered.spare)} BACI, редакция HS92, в ценах 2024 года</p>{/if}
       {#if failed || unanswered || $trouble}{@render lost()}{/if}
     </section>
     {/if}
     <footer>
       {#if s.what}
-        <Ask {meta} {store} what={s.what} spare={s.spare} {biggest} />
+        <div class="row" out:fade={{ duration: 130 }}><Ask {meta} {store} what={s.what} spare={s.spare} {biggest} /></div>
       {:else}
+        <div class="row" out:fade={{ duration: 130 }}>
         <Controls direction={s.direction} choose={(direction) => store.set({ direction })} />
         <Years {meta} {library} year={s.year} direction={s.direction} choose={(year) => store.set({ year })} />
         <button class="whatif" onclick={() => (s.country ? store.set({ what: { who: s.country } }) : (asking = true))}>Что если…</button>
+        </div>
       {/if}
     </footer>
     {#if comparing}
@@ -218,7 +233,7 @@
 </div>
 
 <style>
-  .ui { position: fixed; inset: 0; pointer-events: none; --side: 3.4vw; font-size: clamp(1rem, 1.2vw, 1.5rem); line-height: 1.35; }
+  .ui { position: fixed; inset: 0; pointer-events: none; --side: 3.4vw; font-size: clamp(1rem, min(1.2vw, 2.15vh), 1.5rem); line-height: 1.35; }
   .ui :global(:focus-visible) { outline: 2px solid #fff; outline-offset: 0.3em; }
   /* The land comes under the words when the reader moves closer; the colour of the water then rises behind them. */
   .map::before {
@@ -231,13 +246,14 @@
   /* The words of the map wait until the camera has left the barrels. */
   .about, footer { animation: come 0.5s 0.35s both; }
   .facts { display: grid; }
-  .words { grid-area: 1 / 1; animation: come 0.24s 0.11s ease-in-out both; }
+  .words { grid-area: 1 / 1; animation: come 0.24s var(--wait) ease-in-out both; }
+  .caution { animation: come 0.24s 0.24s ease-in-out both; }
   @keyframes come { from { opacity: 0; } }
   header { position: absolute; inset: 2.6vh var(--side) auto; display: flex; gap: 2em; align-items: baseline; }
   .brand { font: 800 1.9em / 1 'Sofia Sans Extra Condensed', sans-serif; }
   .quiet { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.25em; }
   /* The name stands on a line that never moves, whatever is written under it. */
-  .about { position: absolute; left: var(--side); top: 48%; width: 34vw; }
+  .about { position: absolute; left: var(--side); top: 48%; width: 34vw; transition: top 0s 0.235s; }
   .about > :global(h2) { position: absolute; inset: auto 0 100%; }
   .about p { margin: 0.3em 0 0; max-width: 30em; text-wrap: pretty; }
   .about .sum { margin-top: 0.55em; font: 600 1.9em / 1.05 'Sofia Sans Extra Condensed', sans-serif; }
@@ -250,7 +266,23 @@
   .asked .about { top: 27%; }
   .asked .about .source { margin-top: 0.4em; }
   .whatif { flex: none; font: 600 1.9em / 1.5 'Sofia Sans Extra Condensed', sans-serif; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.18em; }
-  footer { position: absolute; inset: auto var(--side) 3.2vh; display: flex; gap: 3.5vw; align-items: end; }
+  footer { position: absolute; inset: auto var(--side) 3.2vh; display: grid; align-items: end; }
+  .row { grid-area: 1 / 1; position: relative; min-width: 0; display: flex; gap: 3.5vw; align-items: end; animation: come 0.24s 0.11s ease-in-out both; }
+  /* A low window: the whole list lies over the planet in two columns. */
+  @media (min-aspect-ratio: 1) and (max-height: 700px) {
+    .asked .about { top: 25%; }
+    .hurt .about { top: 40%; }
+    .asked .about p, .hurt .about p { margin-top: 0.2em; }
+    .asked.whole::before { opacity: 1; background: linear-gradient(90deg, rgb(8 74 78 / 0.94) 0 66%, transparent 84%); }
+  }
+  /* A phone on its side. */
+  @media (min-aspect-ratio: 1) and (max-height: 480px) {
+    .ui { font-size: 0.82rem; }
+    .asked .about { width: 46vw; }
+    .hurt .about { top: 33%; }
+    .hurt .about .sum { font-size: 1.6em; }
+    .about .caution { max-width: 44em; }
+  }
   @media (max-aspect-ratio: 1) {
     .ui { --side: 5vw; font-size: clamp(1rem, 4.2vw, 1.6rem); }
     .map::before { opacity: 1; background: linear-gradient(180deg, rgb(8 74 78 / 0.94) 0 calc(16% + 20% * var(--crowded)), transparent calc(30% + 22% * var(--crowded))), linear-gradient(0deg, rgb(8 74 78 / 0.94) 0 14%, transparent 24%); }
@@ -260,7 +292,9 @@
     .asked.whole::before { opacity: 1; background: linear-gradient(180deg, rgb(8 74 78 / 0.94) 0 66%, transparent 76%), linear-gradient(0deg, rgb(8 74 78 / 0.94) 0 18%, transparent 24%); }
     .about > :global(h2) { position: static; }
     .about .sum { font-size: 1.6em; }
+    /* A tall country reaches up to the words, so the caution stands below it. */
+    .hurt .caution { position: fixed; inset: auto var(--side) calc(2.6vh + 8.6rem); }
     .whatif { position: absolute; right: 0; top: 0; }
-    footer { flex-direction: column; align-items: stretch; gap: 1.2vh; }
+    .row { flex-direction: column; align-items: stretch; gap: 1.2vh; }
   }
 </style>
