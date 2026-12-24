@@ -16,7 +16,7 @@ export const SCENES: readonly { from: number; to: number; rest: number }[] = [
   { from: 0.9, to: 3.6, rest: 2.95 },
   { from: 3.6, to: 6, rest: 6 },
   { from: 6, to: 9.5, rest: 9.3 },
-  { from: 9.5, to: 12, rest: 11.7 },
+  { from: 9.5, to: 12, rest: 11.5 },
   { from: 12, to: 14.5, rest: 14 },
   { from: 14.5, to: LENGTH, rest: LENGTH },
 ]
@@ -58,7 +58,7 @@ const backToChina = track([[12.4, 0], [13.4, 1]])
 const now: Goods = { year: START.year, direction: START.direction, what: null }
 
 function goodsAt(p: number): Goods {
-  if (p < 6.3 || p >= SCENES[6]!.from) return now
+  if (p < 6.9 || p >= SCENES[6]!.from) return now
   if (p < 9.1) return { ...now, year: FIRST_YEAR + Math.min(29, Math.max(0, Math.floor(((p - 7.7) / 1.4) * 30))) }
   if (p < 11.2) return now
   return { ...now, direction: 'buys', what: p < SCENES[5]!.from ? null : { who: 'CHN' } }
