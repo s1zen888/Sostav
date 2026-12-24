@@ -51,13 +51,24 @@ for (const { device, limits, quality, viewport, unused } of [
     await page.waitForTimeout(6000) // the other years come during this time as well
     const country = sum(map) - opened
 
+    // The largest question a reader can ask: what everyone buys and what China sells, reckoned by the thread of the built site.
+    const before = sum(map)
+    await page.goto(`http://127.0.0.1:${PORT}/?q=${quality}&x=CHN`)
+    await fine(page)
+    await expect(page.locator('.asked li')).not.toHaveCount(0)
+    const asked = [...map].filter((f) => f.startsWith('/data/what/'))
+    const question = sum(map) - before
+
     // A reader takes the files of "what if" one by one, so they have a limit of their own.
     const [what, rest] = [every('/data/what'), every('').filter((f) => !unused.test(f) && !f.startsWith('/data/what/'))]
     const all = sum(rest)
-    console.log(device, JSON.stringify({ first, country, all, what: sum(what) }))
+    const largest = Math.max(...what.filter((f) => !f.endsWith('/totals.bin')).map(cost)) + cost('/data/what/totals.bin')
+    console.log(device, JSON.stringify({ first, country, question, largest, all, what: sum(what) }))
     expect(errors).toEqual([])
     expect(map.size).toBeGreaterThan(40)
     expect(first / MB).toBeLessThanOrEqual(limits.first)
     expect(country / MB).toBeLessThanOrEqual(limits.country)
+    expect(asked.sort()).toEqual(['/data/what/CHN.bin', '/data/what/totals.bin'])
+    expect(Math.max(question, largest) / MB).toBeLessThanOrEqual(limits.country)
     expect(all / MB).toBeLessThanOrEqual(limits.all)
   })

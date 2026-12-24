@@ -3,15 +3,18 @@ import type { Library } from './data/library'
 import type { Meta } from './data/load'
 import { finisher, type Backend } from './engine/renderer'
 import { START } from './state/state'
+import type { Reckoner } from './what/reckoner'
 import type { World } from './world/world'
 
 export interface Result {
   gpu: string
   backend: Backend
   size: [number, number]
-  /** median and 95th percentile of the time a frame takes, ms, for the whole way and by its parts (on the map also the longest) */
+  /** median and 95th percentile of the time a frame takes, ms, for the whole way and by its parts (on the map also the longest, and the longest time from one frame to the next, with the work between them) */
   all: [number, number]
   parts: Record<string, number[]>
+  /** "what if": the slowest answer once its files are here, ms */
+  answer?: number
   frames: number
   triangles: number
 }
@@ -67,11 +70,12 @@ export async function fly(renderer: WebGPURenderer, backend: Backend, draw: (u: 
   }
 }
 
-/** Goes around the map the way a reader does: six countries, all the years, goods on their way. */
-export async function tour(renderer: WebGPURenderer, backend: Backend, world: World, library: Library, meta: Meta): Promise<Result> {
+/** Goes around the map the way a reader does: six countries, all the years, goods on their way, then "what if" and two countries side by side. */
+export async function tour(renderer: WebGPURenderer, backend: Backend, world: World, library: Library, meta: Meta, reckoner: Reckoner): Promise<Result> {
   const finish = finisher(renderer, backend)
   await Promise.all(meta.years.map((y) => library.comp('sells', y))) // the network is not what is timed here
   const times: Record<string, number[]> = {}
+  const pauses: Record<string, number> = {}
   let triangles = 0
   let clock = 0
   const run = async (name: string, seconds: number) => {
@@ -80,6 +84,7 @@ export async function tour(renderer: WebGPURenderer, backend: Backend, world: Wo
       await new Promise(requestAnimationFrame)
       const from = performance.now()
       const dt = Math.min(0.05, (from - last) / 1000)
+      pauses[name] = Math.max(pauses[name] ?? 0, from - last)
       last = from
       world.step((clock += dt), dt)
       world.lens.render()
@@ -103,10 +108,39 @@ export async function tour(renderer: WebGPURenderer, backend: Backend, world: Wo
     void world.show({ ...map, year }, false, true)
     await run('годы на планете', 0.5)
   }
+  void world.show(map)
+  await run('возврат к планете', 1.2)
+  const china = { ...map, what: { who: 'CHN' }, year: 2024, direction: 'buys' as const, spare: 10 }
+  await reckoner.ask(china.what, china.spare / 100) // the network again
+  void world.show(china)
+  await run('дыры открываются', 2)
+  for (const spare of [20, 30, 40, 50, 25, 0, 10]) {
+    void world.show({ ...china, spare })
+    await run('ползунок запаса', 0.35)
+  }
+  await run('ползунок запаса', 1)
+  void world.show({ ...china, country: 'VNM' })
+  await run('страна с дырами', 2.5)
+  void world.show(map)
+  await run('дыры закрываются', 2)
+  for (const [country, versus] of [['UZB', 'KAZ'], ['UZB', 'CHL'], ['RUS', 'SGP']] as const) {
+    void world.show({ ...map, country, versus })
+    await run('две страны рядом', 2.2)
+  }
+  for (const year of [2010, 2000, 1995]) {
+    void world.show({ ...map, country: 'RUS', versus: 'SGP', year }, false, true)
+    await run('годы у двух стран', 0.6)
+  }
+  let answer = 0
+  for (const spare of [15, 35, 45, 5]) {
+    const from = performance.now()
+    await reckoner.ask(china.what, spare / 100)
+    answer = Math.max(answer, Math.round(performance.now() - from))
+  }
   return {
     gpu: await gpuName(renderer, backend), backend, size: [renderer.domElement.width, renderer.domElement.height],
     all: spread(Object.values(times).flat()),
-    parts: Object.fromEntries(Object.entries(times).map(([k, v]) => [k, [...spread(v), Math.round(Math.max(...v) * 10) / 10]])),
-    frames: Object.values(times).flat().length, triangles,
+    parts: Object.fromEntries(Object.entries(times).map(([k, v]) => [k, [...spread(v), Math.round(Math.max(...v) * 10) / 10, Math.round(pauses[k]! * 10) / 10]])),
+    frames: Object.values(times).flat().length, triangles, answer,
   }
 }

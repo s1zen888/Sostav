@@ -221,7 +221,7 @@ async function boot(life: AbortController): Promise<void> {
   if (query.has('bench')) {
     const seconds = Number(query.get('secs')) || 20
     const result = query.get('bench') === 'map'
-      ? await tour(renderer, backend, world, library, meta)
+      ? await tour(renderer, backend, world, library, meta, reckoner)
       : await fly(renderer, backend, (at) => { place(at); world.lens.render() }, seconds)
     root.dataset.bench = JSON.stringify({ level: governor.level, ...result })
     root.dataset.ready = 'true'
