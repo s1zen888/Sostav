@@ -90,3 +90,32 @@ test('a raised country can be moved about, but not lost', () => {
   expect(p.view.lat).toBeLessThanOrEqual(52)
   expect(p.view.lon).toBeGreaterThanOrEqual(60 - 12 / Math.cos((52 * Math.PI) / 180) - 1e-9)
 })
+
+test('the place under the pointer stays there while the camera comes closer', () => {
+  const p = new Pilot({ lon: 10, lat: 20, u: 1, zoom: 1 })
+  const settle = () => { for (let k = 0; k < 240; k++) p.step(1 / 60) }
+  p.closer(2, [8, -4])
+  settle()
+  // Twice closer: what was eight degrees away is four away, so the view goes half of the way.
+  expect(p.view.zoom).toBeCloseTo(2, 3)
+  expect(p.view.lon).toBeCloseTo(14, 3)
+  expect(p.view.lat).toBeCloseTo(18, 3)
+  p.closer(100)
+  settle()
+  p.closer(2, [8, 8])
+  settle()
+  expect(p.view.lon).toBeCloseTo(14, 3) // it cannot come any closer, so it does not slide aside either
+})
+
+test('several turns of the wheel in a row aim at the same place as one', () => {
+  const p = new Pilot({ lon: 0, lat: 0, u: 1, zoom: 1 })
+  const place = 8 // the pointer stands still on a place eight degrees to the east
+  for (let k = 0; k < 4; k++) {
+    // On the screen the pointer keeps its distance, in degrees that is less and less.
+    p.closer(1.3, [place / p.view.zoom, 0])
+    for (let n = 0; n < 4; n++) p.step(1 / 60)
+  }
+  for (let k = 0; k < 240; k++) p.step(1 / 60)
+  expect(p.view.lon + place / p.view.zoom).toBeLessThan(place * 1.08)
+  expect(p.view.lon + place / p.view.zoom).toBeGreaterThan(place * 0.92)
+})

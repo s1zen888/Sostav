@@ -78,6 +78,7 @@ test('choosing another country in flight does not jump', async ({ page }) => {
 
 test('years pulled back and forth end in the same picture', async ({ page }) => {
   await open(page, 'c=VNM')
+  await page.addStyleTag({ content: '#ui{display:none}' }) // the picture is the scene, the words have tests of their own
   const still = async () => {
     await rest(page)
     await page.waitForTimeout(2300)

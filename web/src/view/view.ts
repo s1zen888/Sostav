@@ -112,9 +112,18 @@ export class Pilot {
     this.lat.target = lat
   }
 
-  /** Multiplies the closeness of the camera. */
-  closer(factor: number): void {
+  /**
+   * Multiplies the closeness of the camera. `aim` is how far from the middle of the view the reader points, degrees
+   * to the east and to the north at the present closeness: that place stays under the pointer.
+   */
+  closer(factor: number, aim: [number, number] = [0, 0]): void {
     this.zoom.to(clamp(this.zoom.target + Math.log(factor), Math.log(this.furthest), Math.log(NEAREST)), 0.5)
+    // Measured from where the camera is now, so turns of the wheel in a row do not add up.
+    const part = 1 - Math.exp(this.zoom.value - this.zoom.target)
+    if (Math.abs(part) < 1e-4 || this.held || (!aim[0] && !aim[1])) return
+    const [lon, lat] = this.bound(this.lon.value + aim[0] * part, this.lat.value + aim[1] * part)
+    this.lon.to(lon, 0.5)
+    this.lat.to(lat, 0.5)
   }
 
   step(dt: number): void {

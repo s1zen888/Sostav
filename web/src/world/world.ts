@@ -1,6 +1,6 @@
 import { color, float, fog, mix, positionView, screenUV, smoothstep, uniform, vec2 } from 'three/tsl'
 import { Group, Raycaster, Vector2, Vector3, type PerspectiveCamera, type WebGPURenderer } from 'three/webgpu'
-import { Library } from '../data/library'
+import type { Library } from '../data/library'
 import { loadOrder, loadPop, NO_COUNTRY, rowOf, type Composition, type Direction, type Meta } from '../data/load'
 import { createLens, type Lens } from '../engine/lens'
 import { LOOKS, TOP, type Look } from '../engine/quality'
@@ -9,7 +9,7 @@ import { cameraAt, closeUp } from '../shot/camera'
 import { START, type State } from '../state/state'
 import { itemAt, Picker } from '../view/pick'
 import { Spring } from '../view/spring'
-import { Pilot } from '../view/view'
+import { apart, Pilot } from '../view/view'
 import { Country, createPaints, lay, type Goods } from './country'
 import { direction as placeOf, globeTurn, R, RAISED_ALTITUDE, wave } from './globe'
 import { Ground, type Orders, type People } from './ground'
@@ -70,7 +70,7 @@ export class World {
   private picker!: Picker
   private target: number | null = null
   private telling = true
-  /** the map keeps the lower edge of the screen free for the years */
+  /** 1 on the map, where a raised country leaves room for the words */
   private readonly lifted = new Spring(0)
   private seconds = 1
   private ticket = 0
@@ -91,8 +91,7 @@ export class World {
     this.atmosphere()
   }
 
-  static async load(renderer: WebGPURenderer, stage: Stage, camera: PerspectiveCamera, meta: Meta, start: State, grid: 3 | 4): Promise<World> {
-    const library = new Library(meta)
+  static async load(renderer: WebGPURenderer, stage: Stage, camera: PerspectiveCamera, meta: Meta, library: Library, start: State, grid: 3 | 4): Promise<World> {
     const [orders, people, shapes, ground, comp] = await Promise.all([
       loadOrder(meta), loadPop(meta), loadShapes(meta.groups.map((g) => g.id)), Ground.load(grid, meta), library.comp(start.direction, start.year),
     ])
@@ -204,11 +203,22 @@ export class World {
 
   /** Pixels of a drag turn into degrees, so the ground stays under the finger. */
   drag(dx: number, dy: number): void {
+    const [lon, lat] = this.degrees(dx, dy)
+    this.pilot.drag(-lon, -lat)
+  }
+
+  /** Comes closer to a point of the window. */
+  zoom(factor: number, x: number, y: number): void {
+    const [right, down] = this.shot().shift
+    this.pilot.closer(factor, this.degrees(x - innerWidth * (0.5 + right), y - innerHeight * (0.5 + down)))
+  }
+
+  /** Pixels to the right and down as degrees to the east and to the north. */
+  private degrees(dx: number, dy: number): [number, number] {
     const s = this.shot()
-    const up = this.target !== null
-    const depth = up ? s.focus : s.position.length() - R
-    const degrees = ((2 * Math.tan((s.fov * Math.PI) / 360) * depth) / innerHeight / R) * (180 / Math.PI)
-    this.pilot.drag((-dx * degrees) / Math.max(0.35, Math.cos((this.pilot.view.lat * Math.PI) / 180)), dy * degrees)
+    const depth = this.target !== null ? s.focus : s.position.length() - R
+    const each = ((2 * Math.tan((s.fov * Math.PI) / 360) * depth) / innerHeight / R) * (180 / Math.PI)
+    return [(dx * each) / Math.max(0.35, Math.cos((this.pilot.view.lat * Math.PI) / 180)), -dy * each]
   }
 
   /** What lies under a point of the window. */
@@ -228,6 +238,16 @@ export class World {
     if (cell === null) return null
     const country = this.ground.cells.country[cell]!
     return { kind: 'land', country: country === NO_COUNTRY ? null : country, status: this.ground.cells.status[cell]! }
+  }
+
+  /** How much of the land lies under the words on the left: 0 = none, 1 = the picture is full. */
+  get crowded(): number {
+    const { lon, lat, u, zoom } = this.pilot.view
+    if (this.telling) return 0
+    const slot = this.target === null ? null : this.kit.meta.countries[this.target]!.slot!
+    const closer = slot && u < 0.75 ? zoom / this.closeness(this.target!) - 1 : zoom - 1
+    const aside = slot && u < 0.75 ? apart({ lon, lat }, slot) / REACH : 0
+    return Math.min(1, Math.max(0, closer / 0.5, aside))
   }
 
   /** Lifts all items of one group of the raised country. */
@@ -358,7 +378,10 @@ export class World {
   private shot() {
     const { u, zoom } = this.pilot.view
     const s = cameraAt(u, this.camera.aspect, { hero: this.hero }, zoom)
-    s.shift[1] -= 0.045 * this.lifted.value * (1 - Math.min(1, Math.max(0, (u - 0.5) / 0.35)))
+    // Beside a raised country stand its name and numbers, below it the years.
+    const room = this.lifted.value * (1 - Math.min(1, Math.max(0, (u - 0.5) / 0.35)))
+    if (this.camera.aspect > 1) s.shift[0] += 0.055 * room
+    s.shift[1] -= 0.045 * room
     return s
   }
 

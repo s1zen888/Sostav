@@ -2,11 +2,13 @@
 const SLOP = 6
 
 export interface Hands {
+  /** false = not now: the page keeps the wheel and the finger for itself */
+  ready?(kind: 'wheel' | 'press'): boolean
   /** pixels since the last call */
   drag(dx: number, dy: number): void
   release(): void
-  /** how many times closer */
-  zoom(factor: number): void
+  /** how many times closer, and to which point of the window */
+  zoom(factor: number, x: number, y: number): void
   tap(x: number, y: number): void
   hover(at: null): void
   hover(x: number, y: number): void
@@ -26,7 +28,7 @@ export function gestures(place: HTMLElement, on: Hands, signal: AbortSignal): vo
   }
 
   place.addEventListener('pointerdown', (e) => {
-    if (e.pointerType === 'mouse' && e.button !== 0) return
+    if ((e.pointerType === 'mouse' && e.button !== 0) || on.ready?.('press') === false) return
     down.set(e.pointerId, { x: e.clientX, y: e.clientY })
     place.setPointerCapture?.(e.pointerId)
     if (down.size === 1) {
@@ -47,7 +49,8 @@ export function gestures(place: HTMLElement, on: Hands, signal: AbortSignal): vo
     if (kind === 'pinch' && down.size === 2) {
       const before = span()
       down.set(e.pointerId, { x: e.clientX, y: e.clientY })
-      on.zoom(span() / before)
+      const [a, b] = [...down.values()]
+      on.zoom(span() / before, (a!.x + b!.x) / 2, (a!.y + b!.y) / 2)
       return
     }
     if (kind === 'press' && Math.hypot(e.clientX - start.x, e.clientY - start.y) >= SLOP) {
@@ -70,9 +73,10 @@ export function gestures(place: HTMLElement, on: Hands, signal: AbortSignal): vo
   place.addEventListener('pointercancel', (e) => up(e, false), { signal })
   place.addEventListener('pointerleave', () => down.size || on.hover(null), { signal })
   place.addEventListener('wheel', (e) => {
+    if (on.ready?.('wheel') === false) return
     e.preventDefault()
     const lines = e.deltaMode === 1 ? 32 : 1
     // A pinch on a touchpad arrives as a wheel with Ctrl and much smaller numbers.
-    on.zoom(Math.exp(-e.deltaY * lines * (e.ctrlKey ? 0.01 : 0.0016)))
+    on.zoom(Math.exp(-e.deltaY * lines * (e.ctrlKey ? 0.01 : 0.0016)), e.clientX, e.clientY)
   }, { signal, passive: false })
 }

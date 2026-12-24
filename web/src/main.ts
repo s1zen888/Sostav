@@ -1,13 +1,17 @@
 import { PerspectiveCamera } from 'three/webgpu'
+import { mount } from 'svelte'
+import { writable } from 'svelte/store'
 import { createRenderer, finisher, NoGraphicsError } from './engine/renderer'
 import { DESK, firstLevel, Governor, LOOKS, PHONE, TOP, type Level } from './engine/quality'
 import { createStage } from './engine/stage'
 import { fly } from './bench'
+import { Library } from './data/library'
 import { loadMeta, type Meta } from './data/load'
-import { follow, fromQuery, START, Store } from './state/state'
+import { follow, fromQuery, START, Store, type State } from './state/state'
 import { gestures } from './view/gestures'
 import { damp, ease } from './world/motion'
-import { World } from './world/world'
+import App from './ui/App.svelte'
+import { World, type Hit } from './world/world'
 
 const root = document.documentElement
 const holder = document.querySelector<HTMLElement>('#stage')!
@@ -51,13 +55,19 @@ function writeStory(world: World, meta: Meta): (u: number) => void {
 
 let losses = 0
 /** What the reader has chosen; it outlives a lost graphics card. */
-let known: Promise<{ meta: Meta; store: Store }> | null = null
+let known: Promise<Known> | null = null
+interface Known { meta: Meta; store: Store; library: Library }
+/** What lies under the pointer, and how much of the land lies under the words. */
+const hit = writable<Hit | null>(null)
+const crowded = writable(0)
 
-async function choice(): Promise<{ meta: Meta; store: Store }> {
+async function choice(): Promise<Known> {
   const meta = await loadMeta()
   const store = new Store(fromQuery(location.search, meta))
   follow(store, meta, window)
-  return { meta, store }
+  const library = new Library(meta)
+  mount(App, { target: document.querySelector('#ui')!, props: { meta, store, library, hit, crowded } })
+  return { meta, store, library }
 }
 
 /** One life of the scene, from an empty canvas until the graphics card is lost. */
@@ -84,10 +94,10 @@ async function boot(life: AbortController): Promise<void> {
   const governor = new Governor(asked ?? (phone ? 1 : TOP), phone ? PHONE : DESK)
   known ??= choice()
   known.catch(() => (known = null))
-  const { meta, store } = await known
+  const { meta, store, library } = await known
   alive()
   camera.aspect = innerWidth / innerHeight
-  const world = await World.load(renderer, stage, camera, meta, store.get(), LOOKS[governor.level]!.grid)
+  const world = await World.load(renderer, stage, camera, meta, library, store.get(), LOOKS[governor.level]!.grid)
   alive()
   let mode = store.get().mode
   root.dataset.mode = mode
@@ -179,12 +189,16 @@ async function boot(life: AbortController): Promise<void> {
   place(u) // the warm-up ended at another moment
 
   // The other close-ups arrive while the reader looks at the first one, and are compiled before they are shown.
-  const turn = async () => {
+  let changed = -Infinity
+  const turn = async (was: State) => {
     const now = store.get()
+    // Years that follow one another quickly have no time for a long wave.
+    const hurried = now.year !== was.year && performance.now() - changed < 900
+    if (now.year !== was.year) changed = performance.now()
     if (now.mode === 'map') {
       mode = 'map'
       root.dataset.mode = mode
-      await world.show(now)
+      await world.show(now, false, hurried)
       return
     }
     await world.openStory()
@@ -195,18 +209,35 @@ async function boot(life: AbortController): Promise<void> {
     goal = u = read()
     show(u)
   }
-  life.signal.addEventListener('abort', store.subscribe(() => void turn().catch(() => {})))
+  life.signal.addEventListener('abort', store.subscribe((_, was) => void turn(was).catch(() => {})))
+  let pointer: [number, number] | null = null
+  let under = ''
+  /** Tells the words what the pointer is on. */
+  const point = () => {
+    const now = mode === 'map' && pointer ? world.hit(...pointer) : null
+    const key = JSON.stringify(now)
+    if (key === under) return
+    under = key
+    world.focus(now?.kind === 'item' ? now.group : null)
+    world.touch()
+    hit.set(now)
+  }
   gestures(holder, {
-    drag: (dx, dy) => mode === 'map' && world.drag(dx, dy),
+    drag: (dx, dy) => world.drag(dx, dy),
     release: () => world.pilot.release(),
-    zoom: (factor) => mode === 'map' && world.pilot.closer(factor),
+    zoom: (factor, x, y) => world.zoom(factor, x, y),
     tap: (x, y) => {
-      if (mode !== 'map') return
       const at = world.hit(x, y)
       if (at?.kind === 'land' && at.country !== null) store.set({ country: meta.countries[at.country]!.iso3 })
+      else if (at?.kind === 'item') pointer = [x, y] // a finger has no hover
       else if (!at) store.set({ country: null })
+      stale = true
     },
-    hover: () => {},
+    hover: (x: number | null, y?: number) => {
+      pointer = x === null ? null : [x, y!]
+      stale = true
+    },
+    ready: () => mode === 'map',
   }, life.signal)
 
   world.refine().then(async () => {
@@ -234,6 +265,8 @@ async function boot(life: AbortController): Promise<void> {
       // Nothing moves unless the reader does, so a still picture costs nothing.
       moved = world.step((clock += dt), dt)
       if (!moved && !stale) return
+      point()
+      crowded.set(world.crowded)
     }
     const measured = moved && ++moving % 6 === 0
     stale = false

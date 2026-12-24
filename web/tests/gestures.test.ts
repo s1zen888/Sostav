@@ -3,7 +3,7 @@ import { gestures } from '../src/view/gestures'
 
 function setup() {
   const place = new EventTarget() as unknown as HTMLElement
-  const on = { drag: vi.fn(), release: vi.fn(), zoom: vi.fn(), tap: vi.fn(), hover: vi.fn() }
+  const on = { drag: vi.fn(), release: vi.fn(), zoom: vi.fn(), tap: vi.fn(), hover: vi.fn(), ready: vi.fn<() => boolean>(() => true) }
   const life = new AbortController()
   gestures(place, on, life.signal)
   const send = (type: string, props: object) => {
@@ -31,13 +31,25 @@ test('a press that hardly moves is a tap, a longer one is a drag', () => {
   expect(on.release).toHaveBeenCalledOnce()
 })
 
+test('while the page keeps the hands to itself, the wheel scrolls it', () => {
+  const { on, send } = setup()
+  on.ready.mockReturnValue(false)
+  expect(send('wheel', { deltaY: 100, deltaMode: 0 }).defaultPrevented).toBe(false)
+  send('pointerdown', { clientX: 100 })
+  send('pointermove', { clientX: 200 })
+  send('pointerup', { clientX: 200 })
+  for (const f of [on.zoom, on.drag, on.tap]) expect(f).not.toHaveBeenCalled()
+  on.ready.mockReturnValue(true)
+  expect(send('wheel', { deltaY: 100, deltaMode: 0 }).defaultPrevented).toBe(true)
+})
+
 test('two fingers zoom and never tap', () => {
   const { on, send } = setup()
   const touch = { pointerType: 'touch' }
   send('pointerdown', { ...touch, pointerId: 1, clientX: 100 })
   send('pointerdown', { ...touch, pointerId: 2, clientX: 200 })
   send('pointermove', { ...touch, pointerId: 2, clientX: 300 })
-  expect(on.zoom).toHaveBeenLastCalledWith(2)
+  expect(on.zoom).toHaveBeenLastCalledWith(2, 200, 0)
   send('pointerup', { ...touch, pointerId: 2, clientX: 300 })
   send('pointerup', { ...touch, pointerId: 1, clientX: 100 })
   expect(on.tap).not.toHaveBeenCalled()

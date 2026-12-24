@@ -41,7 +41,7 @@ const compare = (page: Page, a: string, b: string) =>
 
 test('a frame does not depend on where the reader came from', async ({ page }) => {
   await open(page, 'hold=1')
-  await page.addStyleTag({ content: '#stage{transition:none!important}' })
+  await page.addStyleTag({ content: '#stage{transition:none!important} #cover, #ui{display:none}' })
   const ahead = await frame(page, 0.1, 0.42)
   const back = await frame(page, 0.95, 0.42)
   expect((await compare(page, ahead, back)).apart).toBeLessThan(0.0005)
@@ -52,7 +52,7 @@ test('both engines draw the same picture', async ({ browser }) => {
   await open(a, 'hold=1')
   await open(b, 'hold=1&gl=webgl')
   expect(await b.locator('html').getAttribute('data-backend')).toBe('webgl2')
-  await Promise.all([a, b].map((p) => p.addStyleTag({ content: '#stage{transition:none!important}' })))
+  await Promise.all([a, b].map((p) => p.addStyleTag({ content: '#stage{transition:none!important} #cover, #ui{display:none}' })))
   for (const u of [0, 0.42, 0.62, 1]) {
     const r = await compare(a, await frame(a, u), await frame(b, u))
     expect(Math.abs(r.one - r.two), `brightness at ${u}`).toBeLessThan(0.03)

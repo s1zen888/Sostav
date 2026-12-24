@@ -17,6 +17,7 @@ page.on('pageerror', (e) => {
 await page.goto(`http://127.0.0.1:5190/?hold=1&u=0${flag('gl') ? `&gl=${flag('gl')}` : ''}${flag('q') ? `&q=${flag('q')}` : ''}`)
 await page.waitForSelector('html[data-ready][data-fine]', { timeout: 25000, state: 'attached' })
 await page.waitForTimeout(1000)
+await page.addStyleTag({ content: '#ui { display: none }' }) // these are pictures of the scene
 console.log('backend', await page.locator('html').getAttribute('data-backend'))
 for (const u of at) {
   await page.evaluate(async (x) => {
