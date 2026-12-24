@@ -14,6 +14,7 @@ from pipeline.geo import HAS_DATA, NO_DATA, RAW, Slots, hexagons, land_cells, re
 from pipeline.groups import GROUPS
 from pipeline.ingest import countries
 from pipeline.partners import SHARED, layer_order, partners
+from pipeline.whatif import slices
 
 ROOT = Path(__file__).parent.parent
 # UN Comtrade has no row for Taiwan; CEPII recommends "Asia, not elsewhere specified" as a proxy.
@@ -113,6 +114,8 @@ def build(
     for iso in wanted:
         n = index[iso]
         np.stack([table[:, y, row_of[y, n]] for y in range(len(all_years))], axis=1).tofile(out / "partners" / f"{iso}.bin")
+
+    slices(flows, all_years[-1], {everyone[index[iso]]["code"]: iso for iso in wanted}, out / "what")
 
     heads = np.array([[pop.get(c["iso3"], {}).get(y, np.nan) for y in all_years] for c in everyone])
     for code, (_, members) in SHARED.items():

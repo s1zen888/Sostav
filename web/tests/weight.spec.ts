@@ -51,8 +51,10 @@ for (const { device, limits, quality, viewport, unused } of [
     await page.waitForTimeout(6000) // the other years come during this time as well
     const country = sum(map) - opened
 
-    const all = sum(every('').filter((f) => !unused.test(f)))
-    console.log(device, JSON.stringify({ first, country, all }))
+    // A reader takes the files of "what if" one by one, so they have a limit of their own.
+    const [what, rest] = [every('/data/what'), every('').filter((f) => !unused.test(f) && !f.startsWith('/data/what/'))]
+    const all = sum(rest)
+    console.log(device, JSON.stringify({ first, country, all, what: sum(what) }))
     expect(errors).toEqual([])
     expect(map.size).toBeGreaterThan(40)
     expect(first / MB).toBeLessThanOrEqual(limits.first)
