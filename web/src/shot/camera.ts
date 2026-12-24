@@ -30,7 +30,16 @@ const toPlanet = track([[0.5, 0], [0.92, 1]])
 const aside = track([[0.28, 0], [0.43, 0.5], [0.55, 0.45], [1, 1]])
 const wideShot = track([[0.12, 0], [0.5, 1]])
 
-export function cameraAt(u: number, aspect: number, subject: Subject): Shot {
+/** How much closer than in the flight the camera can stand to a raised country with these half sizes, so it fills its part of the screen. */
+export function closeUp([wide, tall]: readonly [number, number], aspect: number): number {
+  if (aspect < 1.2) return 1
+  // Shares of a 16:9 screen that a country of full width and of full height takes at zoom 1.
+  const [w, h] = [(0.52 * 16) / 9 / aspect, 0.86]
+  return Math.min(1.35, Math.max(0.85, Math.min(0.64 / (w * wide), 0.76 / (h * tall))))
+}
+
+/** `zoom` brings the camera closer to the ground: 1 = as in the flight. */
+export function cameraAt(u: number, aspect: number, subject: Subject, zoom = 1): Shot {
   const e = elevation(u) * rad
   const a = azimuth(u) * rad
   const dir = new Vector3(Math.cos(e) * Math.sin(a), Math.sin(e), Math.cos(e) * Math.cos(a))
@@ -46,7 +55,9 @@ export function cameraAt(u: number, aspect: number, subject: Subject): Shot {
   const fit = 1 + (narrow - 1) * (0.35 + 0.65 * wideShot(u))
   const side = aside(u)
   const closer = aspect < 1 ? 1 - 0.2 * side : 1 // the headline stands above the planet there, not beside it
-  const distance = Math.exp(logDistance(u)) * fit * closer
+  // Over the planet the way to the ground shrinks, not the way to its centre.
+  const floor = R * toPlanet(u)
+  const distance = floor + (Math.exp(logDistance(u)) * fit * closer - floor) / zoom
   const position = target.clone().addScaledVector(dir, distance)
 
   const shift: [number, number] = aspect > 1 ? [0.215 * side, 0] : [0, 0.14 * side]

@@ -1,0 +1,422 @@
+import { color, float, fog, mix, positionView, screenUV, smoothstep, uniform, vec2 } from 'three/tsl'
+import { Group, Raycaster, Vector2, Vector3, type PerspectiveCamera, type WebGPURenderer } from 'three/webgpu'
+import { Library } from '../data/library'
+import { loadOrder, loadPop, NO_COUNTRY, rowOf, type Composition, type Direction, type Meta } from '../data/load'
+import { createLens, type Lens } from '../engine/lens'
+import { LOOKS, TOP, type Look } from '../engine/quality'
+import type { Stage } from '../engine/stage'
+import { cameraAt, closeUp } from '../shot/camera'
+import { START, type State } from '../state/state'
+import { itemAt, Picker } from '../view/pick'
+import { Spring } from '../view/spring'
+import { Pilot } from '../view/view'
+import { Country, createPaints, lay, type Goods } from './country'
+import { direction as placeOf, globeTurn, R, RAISED_ALTITUDE, wave } from './globe'
+import { Ground, type Orders, type People } from './ground'
+import { loadDetail, loadShapes, type Shapes } from './models'
+import { deepest } from './places'
+import { Planet } from './planet'
+import { prism } from './prism'
+import { LONGEST_DELAY } from './turnover'
+
+/** The country of the opening shot. */
+export const HOME = 'AGO'
+/** Moments of the flight at which a country is up on its plate, and at which it has just landed. */
+const [UP, LANDED] = [0.5, 0.74]
+/** While the years play, the wave has to be shorter than a year. */
+const HURRIED = 0.3
+/** How far a raised country can be dragged aside, degrees. */
+const REACH = 13
+
+interface Kit {
+  meta: Meta
+  library: Library
+  orders: Orders
+  people: People
+  shapes: Shapes
+}
+
+/** Goods of the whole planet in one year and direction. */
+interface Trade {
+  direction: Direction
+  year: number
+  comp: Composition
+  groups: Uint8Array
+  lifts: Float32Array
+}
+
+/** A country drawn on its own. `rise` runs along the same line as the flight: 0.5 = up, 0.74 = landed. */
+interface Live { rig: Country; rise: Spring; leaving: boolean; xy: Float32Array }
+
+export type Hit = { kind: 'item'; country: number; group: number } | { kind: 'land'; country: number | null; status: number }
+
+const nextFrame = () => new Promise((r) => requestAnimationFrame(r))
+
+export class World {
+  readonly pilot: Pilot
+  readonly lens: Lens
+  readonly home: number
+  /** groups of goods in the opening country, of a thousand */
+  opening = 0
+  private readonly paints = createPaints()
+  private readonly rigs: Country[]
+  private live: Live[] = []
+  private readonly globe = new Group()
+  private readonly tile = prism(-1, 0, '#b9b3a4', 0, 0.85)
+  private readonly fogRange = uniform(new Vector2(1e4, 2e4))
+  private readonly hero = new Vector3(0, R, 0)
+  private look: Look = LOOKS[TOP]!
+  private planet!: Planet
+  private picker!: Picker
+  private target: number | null = null
+  private telling = true
+  /** the map keeps the lower edge of the screen free for the years */
+  private readonly lifted = new Spring(0)
+  private seconds = 1
+  private ticket = 0
+  private now = 0
+  private dirty = true
+  private readonly asked = new Set<number>()
+
+  private constructor(renderer: WebGPURenderer, private readonly stage: Stage, private readonly camera: PerspectiveCamera, private readonly kit: Kit, private ground: Ground, private trade: Trade, start: State) {
+    this.lens = createLens(renderer, stage.scene, camera)
+    this.home = this.index(HOME)!
+    const at = kit.meta.countries[this.index(start.country) ?? this.home]!.slot!
+    this.pilot = new Pilot({ lon: at.lon, lat: at.lat, u: 1, zoom: 1 })
+    this.rigs = [0, 1].map(() => new Country(kit.shapes.country, this.tile, this.paints))
+    this.globe.matrixAutoUpdate = false
+    this.globe.add(...this.rigs.map((r) => r.object))
+    this.settlePlanet()
+    stage.scene.add(this.globe)
+    this.atmosphere()
+  }
+
+  static async load(renderer: WebGPURenderer, stage: Stage, camera: PerspectiveCamera, meta: Meta, start: State, grid: 3 | 4): Promise<World> {
+    const library = new Library(meta)
+    const [orders, people, shapes, ground, comp] = await Promise.all([
+      loadOrder(meta), loadPop(meta), loadShapes(meta.groups.map((g) => g.id)), Ground.load(grid, meta), library.comp(start.direction, start.year),
+    ])
+    const kit = { meta, library, orders, people, shapes }
+    const world = new World(renderer, stage, camera, kit, ground, trade(kit, ground, comp, start.direction, start.year), start)
+    if (start.mode === 'story') await world.openStory()
+    else await world.show(start, true)
+    return world
+  }
+
+  // ---- what the reader has chosen
+
+  /** Flies to a view. With `atOnce` everything is in place in the first frame. */
+  async show(state: State, atOnce = false, hurried = false): Promise<void> {
+    const ticket = ++this.ticket
+    const target = this.index(state.country)
+    const { library } = this.kit
+    if (atOnce) this.steer(target, true)
+    else if (target !== this.target || this.telling) this.steer(target, false)
+    this.telling = false
+    if (atOnce) this.lifted.set(1)
+    else this.lifted.to(1, 1.2)
+    const [comp, xy] = await Promise.all([library.comp(state.direction, state.year), target === null ? null : library.slots(state.country!)])
+    if (ticket !== this.ticket) return
+    if (state.direction !== this.trade.direction || state.year !== this.trade.year) {
+      const next = trade(this.kit, this.ground, comp, state.direction, state.year)
+      if (!atOnce) await nextFrame() // sorting the goods and sending them to the card do not fit into one frame
+      if (ticket !== this.ticket) return
+      this.trade = next
+      this.picker.lifts = next.lifts
+      const { lon, lat } = this.pilot.view
+      this.planet.show(next.groups, next.lifts, placeOf(lon, lat), this.now, hurried ? HURRIED : LONGEST_DELAY)
+      for (const l of this.live) l.rig.change(this.goods(l.rig.country, l.xy), this.now, hurried ? HURRIED : LONGEST_DELAY)
+    }
+    this.choose(target, xy, atOnce)
+    this.dirty = true
+  }
+
+  /** Puts the opening country in its place, ready for `story`. */
+  async openStory(): Promise<void> {
+    const ticket = ++this.ticket
+    const { library, meta } = this.kit
+    const [comp, xy] = await Promise.all([library.comp(START.direction, START.year), library.slots(HOME)])
+    if (ticket !== this.ticket) return
+    if (this.trade.direction !== START.direction || this.trade.year !== START.year) {
+      this.trade = trade(this.kit, this.ground, comp, START.direction, START.year)
+      this.settlePlanet()
+    }
+    const values = comp.of(this.home)
+    const top = values.indexOf(Math.max(...values))
+    const shape = await loadDetail(meta.groups[top]!.id) // the shot opens on this one
+    if (ticket !== this.ticket) return
+    const rig = this.rigs[0]!
+    this.live = [{ rig, xy, rise: new Spring(1), leaving: false }]
+    rig.take({ country: this.home, slot: meta.countries[this.home]!.slot!, xy }, this.goods(this.home, xy))
+    rig.refine(top, shape)
+    this.target = null
+    this.telling = true
+    this.lifted.set(0)
+    this.pilot.hold(null)
+    const shown = rig.items.map((_, n) => rig.turnover.to[n] === top)
+    // Open deep inside the largest patch, where nothing but this product is in sight.
+    this.hero.copy(rig.items[deepest(rig.items.map((i) => i.raised), shown)]!.raised)
+    this.opening = shown.filter(Boolean).length
+    this.dirty = true
+  }
+
+  /** Moment `u` of the opening flight. */
+  story(u: number): void {
+    const { lon, lat } = this.kit.meta.countries[this.home]!.slot!
+    this.pilot.set({ lon, lat, u, zoom: 1 })
+    this.live[0]?.rise.set(u)
+    this.dirty = true
+  }
+
+  /** The window has changed its shape. */
+  resized(): void {
+    this.dirty = true
+    if (this.target !== null && !this.telling && this.pilot.resting) this.pilot.set({ zoom: this.closeness(this.target) })
+  }
+
+  /** Asks for the next frame although nothing moves. */
+  touch(): void {
+    this.dirty = true
+  }
+
+  // ---- time
+
+  /** Moves everything on; true when the picture has changed and has to be drawn. */
+  step(now: number, dt: number): boolean {
+    this.now = now
+    let moving = !this.pilot.resting || !this.lifted.resting
+    this.lifted.step(dt)
+    this.pilot.step(dt)
+    for (const l of this.live) {
+      if (!l.rise.resting) moving = true
+      l.rise.step(dt)
+      if (l.rig.busy(now)) moving = true
+    }
+    const before = this.live.length
+    this.live = this.live.filter((l) => !l.leaving || l.rise.value < LANDED)
+    if (this.live.length < before) moving = true
+    if (this.planet.step(now)) moving = true
+    if (!moving && !this.dirty) return false
+    this.dirty = false
+    this.place(dt)
+    return true
+  }
+
+  /** Pixels of a drag turn into degrees, so the ground stays under the finger. */
+  drag(dx: number, dy: number): void {
+    const s = this.shot()
+    const up = this.target !== null
+    const depth = up ? s.focus : s.position.length() - R
+    const degrees = ((2 * Math.tan((s.fov * Math.PI) / 360) * depth) / innerHeight / R) * (180 / Math.PI)
+    this.pilot.drag((-dx * degrees) / Math.max(0.35, Math.cos((this.pilot.view.lat * Math.PI) / 180)), dy * degrees)
+  }
+
+  /** What lies under a point of the window. */
+  hit(x: number, y: number): Hit | null {
+    this.camera.updateMatrixWorld()
+    const caster = new Raycaster()
+    caster.setFromCamera(new Vector2((x / innerWidth) * 2 - 1, 1 - (y / innerHeight) * 2), this.camera)
+    const ray = caster.ray.applyMatrix4(this.globe.matrix.clone().transpose())
+    const up = this.live.find((l) => !l.leaving && l.rise.value < 0.6)
+    if (up) {
+      const inside = ray.clone().applyMatrix4(up.rig.object.matrix.clone().transpose())
+      const n = itemAt(inside, { items: up.rig.items, itemRadius: up.rig.itemRadius, height: R + RAISED_ALTITUDE })
+      return n === null ? null : { kind: 'item', country: up.rig.country, group: up.rig.turnover.groupAt(n, this.now) }
+    }
+    if (this.pilot.view.u < 0.75) return null
+    const cell = this.picker.cell(ray)
+    if (cell === null) return null
+    const country = this.ground.cells.country[cell]!
+    return { kind: 'land', country: country === NO_COUNTRY ? null : country, status: this.ground.cells.status[cell]! }
+  }
+
+  /** Lifts all items of one group of the raised country. */
+  focus(group: number | null): void {
+    for (const l of this.live) l.rig.focus = l.leaving ? null : group
+  }
+
+  // ---- quality
+
+  setLook(look: Look): void {
+    this.look = look
+    this.lens.enabled = look.lens
+    this.stage.setShadow(look.shadow)
+    this.dirty = true
+  }
+
+  /** Rebuilds the planet on a coarser or finer grid. */
+  async regrid(grid: 3 | 4): Promise<void> {
+    if (grid === this.ground.grid) return
+    const ground = await Ground.load(grid, this.kit.meta)
+    this.ground = ground
+    this.trade = trade(this.kit, ground, this.trade.comp, this.trade.direction, this.trade.year)
+    this.settlePlanet()
+    for (const l of this.live) l.rig.take({ country: l.rig.country, slot: this.kit.meta.countries[l.rig.country]!.slot!, xy: l.xy }, this.goods(l.rig.country, l.xy))
+    this.dirty = true
+  }
+
+  /** Fetches the close-ups of everything the raised countries show; resolves when all of them are in place. */
+  async refine(): Promise<void> {
+    const groups = new Set(this.live.flatMap((l) => [...l.rig.turnover.to]))
+    await Promise.all([...groups].filter((g) => this.kit.meta.groups[g]).map((g) => this.detail(g)))
+  }
+
+  dispose(): void {
+    this.stage.scene.remove(this.globe)
+    this.planet.dispose()
+    this.rigs.forEach((r) => r.dispose())
+    this.paints.coarse.dispose()
+    this.paints.fine.dispose()
+  }
+
+  // ---- inside
+
+  private closeness(country: number): number {
+    return closeUp(this.kit.meta.countries[country]!.slot!.box, this.camera.aspect)
+  }
+
+  private index(iso3: string | null): number | null {
+    if (!iso3) return null
+    const n = this.kit.meta.countries.findIndex((c) => c.iso3 === iso3 && c.slot)
+    return n < 0 ? null : n
+  }
+
+  private goods(country: number, xy: Float32Array): Goods {
+    const { comp, direction, year, groups, lifts } = this.trade
+    const { meta, orders } = this.kit
+    return { items: lay(comp.of(rowOf(meta, country, year)), xy, orders.of(direction, country)), ...this.ground.homes(country, groups, lifts) }
+  }
+
+  private settlePlanet(): void {
+    if (this.planet) {
+      this.globe.remove(this.planet.object)
+      this.planet.dispose()
+    }
+    this.planet = new Planet(this.kit.shapes.planet, this.tile, this.ground, this.trade.groups, this.trade.lifts)
+    this.planet.step(this.now)
+    this.picker = new Picker(this.ground.cells, this.trade.lifts, this.ground.radii)
+    this.globe.add(this.planet.object)
+  }
+
+  private steer(target: number | null, atOnce: boolean): void {
+    this.target = target
+    const slot = target === null ? null : this.kit.meta.countries[target]!.slot!
+    const to = slot ? { lon: slot.lon, lat: slot.lat, u: UP, zoom: this.closeness(target!) } : { u: 1, zoom: 1 }
+    if (atOnce) this.pilot.set(to)
+    else this.seconds = this.pilot.fly(to)
+    if (slot) this.pilot.hold({ lon: slot.lon, lat: slot.lat, reach: REACH })
+    else this.pilot.hold(null)
+    this.dirty = true
+  }
+
+  /** Lets the country before go down while the new one comes up; there are never more than two. */
+  private choose(target: number | null, xy: Float32Array | null, atOnce: boolean): void {
+    if (atOnce) this.live = this.live.filter((l) => l.rig.country === target)
+    for (const l of this.live)
+      if (l.rig.country !== target && !l.leaving) {
+        l.leaving = true
+        l.rig.focus = null
+        l.rise.to(LANDED + 0.02, this.seconds * 0.8)
+      }
+    if (target === null || !xy) return
+    let mine = this.live.find((l) => l.rig.country === target)
+    if (!mine) {
+      if (this.live.length > 1) {
+        const lowest = this.live.reduce((a, b) => (b.rise.value > a.rise.value ? b : a))
+        this.live = this.live.filter((l) => l !== lowest)
+      }
+      const rig = this.rigs.find((r) => !this.live.some((l) => l.rig === r))!
+      rig.take({ country: target, slot: this.kit.meta.countries[target]!.slot!, xy }, this.goods(target, xy))
+      mine = { rig, xy, rise: new Spring(atOnce ? UP : LANDED), leaving: false }
+      this.live.push(mine)
+    }
+    mine.leaving = false
+    mine.rise.to(UP, this.seconds)
+  }
+
+  private async detail(group: number): Promise<void> {
+    this.asked.add(group)
+    try {
+      const shape = await loadDetail(this.kit.meta.groups[group]!.id)
+      this.rigs.forEach((r) => r.refine(group, shape))
+      this.dirty = true
+    } catch {
+      this.asked.delete(group) // the middle model stays, the next look from near asks again
+    }
+  }
+
+  /** Far things sink into the colour of the water, so the near side of the planet reads first. */
+  private atmosphere(): void {
+    const water = color('#0e5a5e')
+    const range = this.fogRange
+    const depth = positionView.length()
+    this.stage.scene.fogNode = fog(water, smoothstep(range.x, range.y, depth).mul(0.93))
+    const lit = smoothstep(float(1.05), float(0), screenUV.sub(vec2(0.3, 0.12)).length())
+    this.stage.scene.backgroundNode = mix(water.mul(0.8), water.mul(1.28), lit)
+  }
+
+  private shot() {
+    const { u, zoom } = this.pilot.view
+    const s = cameraAt(u, this.camera.aspect, { hero: this.hero }, zoom)
+    s.shift[1] -= 0.045 * this.lifted.value * (1 - Math.min(1, Math.max(0, (u - 0.5) / 0.35)))
+    return s
+  }
+
+  /** Arranges the camera, the light and the goods for the present view. */
+  private place(dt: number): void {
+    const { camera, stage } = this
+    const { lon, lat, u } = this.pilot.view
+    this.globe.matrix.copy(globeTurn(lon, lat))
+    this.globe.updateMatrixWorld(true)
+    const s = this.shot()
+    camera.position.copy(s.position)
+    camera.up.copy(s.up)
+    camera.lookAt(s.target)
+    camera.fov = s.fov
+    const reach = s.position.length()
+    camera.near = Math.max(0.12, s.focus * 0.04)
+    camera.far = reach + R * 1.6
+    const [w, h] = [1000 * camera.aspect, 1000]
+    if (s.shift[0] || s.shift[1]) camera.setViewOffset(w, h, -s.shift[0] * w, -s.shift[1] * h, w, h)
+    else camera.clearViewOffset()
+    camera.updateProjectionMatrix()
+
+    const centre = placeOf(lon, lat)
+    const viewer = s.position.clone().applyMatrix4(this.globe.matrix.clone().transpose())
+    this.planet.setWave(wave(u), centre)
+    this.planet.setApart(this.live.map((l) => ({ country: l.rig.country, left: l.rig.left(l.rise.value) })))
+    this.rigs.forEach((rig) => (rig.object.visible = this.live.some((l) => l.rig === rig)))
+    for (const l of this.live) {
+      l.rig.update(l.rise.value, viewer, this.look.near, this.now, dt, this.telling ? undefined : { wave: wave(u), centre })
+      for (const g of l.rig.wanted) if (!this.asked.has(g)) void this.detail(g)
+    }
+    // A macro lens at the start; the focus deepens as the camera backs away.
+    const macro = 1 - Math.min(1, Math.max(0, (u - 0.1) / 0.16))
+    this.lens.set(s.focus * 0.97, s.focus * 0.75 + (1 - macro) * 40, 3 * macro * macro)
+
+    // On the planet the light comes over the viewer's left shoulder; on the plate it rakes across the goods.
+    const late = Math.min(1, Math.max(0, (u - 0.5) / 0.35))
+    const size = Math.min(118, Math.max(7, s.focus * 0.62))
+    const dir = new Vector3(-0.75, 0.78, 0.42).lerp(new Vector3(-0.86, 0.46, -0.34), late).normalize()
+    const { sun } = stage
+    sun.castShadow = this.look.shadow > 0 && (this.look.planetShadow || u < 0.62)
+    sun.target.position.copy(s.target)
+    sun.position.copy(s.target).addScaledVector(dir, 260)
+    sun.target.updateMatrixWorld()
+    stage.scene.environmentIntensity = 0.85 - 0.3 * late
+    sun.intensity = 2.7 + 0.9 * late
+    const cam = sun.shadow.camera
+    cam.left = cam.bottom = -size
+    cam.right = cam.top = size
+    cam.near = 20
+    cam.far = 460
+    cam.updateProjectionMatrix()
+
+    const end = Math.min(1, Math.max(0, (u - 0.55) / 0.3))
+    this.fogRange.value.set(reach - R * 0.62 + (1 - end) * 900, reach + R * 0.95 + (1 - end) * 900)
+  }
+}
+
+function trade(kit: Kit, ground: Ground, comp: Composition, direction: Direction, year: number): Trade {
+  return { direction, year, comp, groups: ground.groups(comp, kit.orders, direction, year), lifts: ground.lifts(comp, kit.people, year) }
+}

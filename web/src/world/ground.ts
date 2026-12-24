@@ -1,7 +1,8 @@
 import { Vector3 } from 'three'
 import { HAS_DATA, loadCells, loadHex, NO_DATA, rowOf, type Cells, type Composition, type Direction, type Meta } from '../data/load'
 import { bend, EMPTY, fill, southward } from './allocate'
-import { direction, KM, R, terrace } from './globe'
+import type { Home } from './country'
+import { direction, KEEL, KM, R, terrace } from './globe'
 import { landSizes } from './places'
 
 const HEX_KM = { 3: 100, 4: 40 } as const
@@ -59,6 +60,15 @@ export class Ground {
     const out = new Uint8Array(this.count).fill(EMPTY)
     for (const [c, places] of this.places) fill(comp.of(rowOf(this.meta, c, year)), places, orders.of(direction, c), out)
     return out
+  }
+
+  /** The cells of one country and what lies in them. */
+  homes(country: number, groups: Uint8Array, lifts: Float32Array): { homes: Home[]; homeGroups: Uint8Array } {
+    const mine = this.owned.get(country)!
+    return {
+      homes: Array.from(mine, (n) => ({ dir: this.dirs[n]!, turn: this.turns[n]!, radius: this.radii[n]!, lift: lifts[n]!, thick: Math.min(lifts[n]! + KEEL, this.caps[n]!) })),
+      homeGroups: Uint8Array.from(mine, (n) => groups[n]!),
+    }
   }
 
   /** How high every cell stands: exports or imports per inhabitant. */

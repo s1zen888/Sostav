@@ -220,16 +220,53 @@ def _home_parts(geom: BaseGeometry) -> BaseGeometry:
         kept = shapely.union_all([kept, *near])
 
 
-def _thicken(geom: BaseGeometry, min_fill: float = 0.15) -> BaseGeometry:
+MIN_FILL = 0.15
+
+
+def _scattered(geom: BaseGeometry) -> bool:
+    """Islands with so much sea between them that on the screen they would be dots."""
+    return geom.area < MIN_FILL * geom.convex_hull.area
+
+
+def _thicken(geom: BaseGeometry, min_fill: float = MIN_FILL) -> BaseGeometry:
     """Scattered islands are enlarged until they fill a visible part of their outline."""
     hull = geom.convex_hull
-    if geom.area >= min_fill * hull.area:
-        return geom
     lo, hi = 0.0, math.sqrt(hull.area)
     for _ in range(30):
         mid = (lo + hi) / 2
         lo, hi = (lo, mid) if geom.buffer(mid, quad_segs=4).area >= min_fill * hull.area else (mid, hi)
     return geom.buffer(hi, quad_segs=4)
+
+
+def _gather(geom: BaseGeometry, widest: float = 0.6) -> tuple[list[BaseGeometry], np.ndarray]:
+    """Draws scattered islands together: no strait stays wider than `widest` sides of a square as large as the main island.
+
+    Directions between neighbours are kept. Returns the islands and how far each of them was moved, [n, 2].
+    """
+    parts = list(shapely.get_parts(geom))
+    limit = widest * math.sqrt(max(p.area for p in parts))
+    moved = np.zeros((len(parts), 2))
+    first = max(range(len(parts)), key=lambda n: parts[n].area)
+    placed, waiting = [first], set(range(len(parts))) - {first}
+    out = {first: parts[first]}
+    while waiting:
+        # The nearest island on the real map goes next and keeps to the one it is nearest to.
+        gap, n, to = min((parts[n].distance(parts[p]), n, p) for n in waiting for p in placed)
+        a, b = shapely.shortest_line(parts[n], parts[to]).coords
+        way = np.subtract(b, a) / max(gap, 1e-9)
+        step = max(0.0, gap - limit)
+        near = min(gap, limit)
+        while step > 0:  # not onto an island that has been moved here before
+            shift = moved[to] + way * step
+            there = shapely.transform(parts[n], lambda c: c + shift)
+            if all(there.distance(o) >= 0.5 * near for o in out.values()):
+                break
+            step = step - 0.05 * gap
+        moved[n] = moved[to] + way * max(0.0, step)
+        out[n] = shapely.transform(parts[n], lambda c: c + moved[n])
+        placed.append(n)
+        waiting.remove(n)
+    return [out[n] for n in range(len(parts))], moved
 
 
 def _hex_grid(geom: BaseGeometry, step: float) -> np.ndarray:
@@ -247,7 +284,10 @@ def slots(geom: BaseGeometry, n: int = 1000) -> Slots:
     centre = _centre(geom)
     flat = shapely.transform(geom, lambda c: _project(c, centre))
     flat = _home_parts(shapely.union_all(shapely.get_parts(shapely.make_valid(flat))).buffer(0.01))
-    flat = _thicken(flat)
+    parts, moved = [flat], np.zeros((1, 2))
+    if _scattered(flat):
+        parts, moved = _gather(_thicken(flat))
+        flat = shapely.union_all(parts)
     shapely.prepare(flat)
     hi = 1.3 * math.sqrt(flat.area / n)
     lo = hi / 3
@@ -257,12 +297,15 @@ def slots(geom: BaseGeometry, n: int = 1000) -> Slots:
     pts = _hex_grid(flat, lo)
     edge = shapely.distance(flat.boundary, shapely.points(pts))
     pts = pts[np.sort(np.argsort(-edge, kind="stable")[:n])]
-    ll = _unproject(pts, centre)
+    whose = np.zeros(n, int)
+    for k, p in enumerate(parts if len(parts) > 1 else ()):
+        whose[shapely.contains_xy(p, pts[:, 0], pts[:, 1])] = k
+    ll = _unproject(pts - moved[whose], centre)
     order = np.argsort(hilbert(ll), kind="stable")
     pts, ll = pts[order], ll[order]
     mid_xy = (pts.min(0) + pts.max(0)) / 2
     half = float(np.ptp(pts, axis=0).max() / 2)
-    here = _unproject(mid_xy[None], centre)[0]
+    here = _unproject((mid_xy - moved.mean(0))[None], centre)[0]
     return Slots((pts - mid_xy) / half, ll, lo / half, half, (float(here[0]), float(here[1])))
 
 

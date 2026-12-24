@@ -12,7 +12,8 @@ export interface Country {
   status: number
   /** until this year the country is counted together with others, in another row */
   shared?: { code_row: number; until: number; with: string[] }
-  slot?: { spacing: number; km: number; lon: number; lat: number }
+  /** `box`: half the width and half the height of the raised country, the longer one is 1 */
+  slot?: { spacing: number; km: number; lon: number; lat: number; box: [number, number] }
 }
 
 export interface Meta {

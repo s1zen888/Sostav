@@ -1,6 +1,6 @@
 import { Vector3 } from 'three'
 import { describe, expect, test } from 'vitest'
-import { cameraAt, type Subject } from '../src/shot/camera'
+import { cameraAt, closeUp, type Subject } from '../src/shot/camera'
 import { R, raise } from '../src/world/globe'
 
 const subject: Subject = { hero: new Vector3(-3, R + 9, 12) }
@@ -39,4 +39,19 @@ describe.each([['wide', 16 / 9], ['phone', 9 / 19]])('%s screen', (_, aspect) =>
       else expect(s.position.length()).toBeGreaterThan(R + 10)
     })
   })
+})
+
+test('every raised country fills its part of the screen and stays clear of the edges', () => {
+  const wide = [1, 0.5] as const
+  const tall = [0.2, 1] as const
+  expect(closeUp(wide, 16 / 9)).toBeGreaterThan(1.15)
+  expect(closeUp(tall, 16 / 9)).toBeLessThan(0.95)
+  for (const box of [wide, tall, [1, 1] as const]) expect(closeUp(box, 0.5)).toBe(1) // on a phone the width already decides
+})
+
+test('coming closer to the planet never goes under the ground', () => {
+  const at = (zoom: number) => cameraAt(1, 16 / 9, { hero: new Vector3(0, R, 0) }, zoom).position.length()
+  expect(at(1)).toBeCloseTo(480, 0)
+  expect(at(6)).toBeGreaterThan(R + 40)
+  expect(at(6)).toBeLessThan(at(3))
 })

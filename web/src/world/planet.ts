@@ -7,15 +7,11 @@ import {
   smoothstep, textureLoad, transformNormalToView, uniform, varying, vec3,
 } from 'three/tsl'
 import { EASE_IN, EASE_OUT } from './motion'
-import { R } from './globe'
+import { KEEL, R, RISE } from './globe'
 import type { Ground } from './ground'
 import { goodsMaterial } from './surface'
 import { CHANGE, LONGEST_DELAY, Turnover } from './turnover'
 
-/** Lower face of the continents. */
-export const KEEL = 2.4
-/** Share of the wave's run that one item needs. */
-const RISE = 0.13
 /** Seconds in which the ground of a cell reaches its new height. */
 const LIFT = 0.9
 const WIDTH = 512
@@ -182,7 +178,7 @@ export class Planet {
     const east = normalize(cross(vec3(0, 0, 1), dir))
     const south = cross(east, dir)
 
-    // The same easing as itemProgress() in motion.ts.
+    // The same formula as waveUp() in globe.ts.
     const far = acos(clamp(dir.dot(this.uCentre), -1, 1)).div(Math.PI)
     const t = clamp(this.uWave.sub(far.mul(1 - RISE)).div(RISE), 0, 1)
     const up = float(1).sub(float(1).sub(t.pow(EASE_IN)).pow(EASE_OUT))

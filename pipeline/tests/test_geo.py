@@ -39,6 +39,18 @@ def test_north_is_up_and_east_is_right():
     assert north > -20
 
 
+@pytest.mark.parametrize("iso", ["MDV", "FSM", "WLF", "KIR", "MNP", "PYF"])
+def test_scattered_islands_are_drawn_closer_together(iso):
+    s = slots(shape(iso))
+    assert s.spacing > 0.0145  # not finer than long Chile, whose items are still told apart
+
+
+def test_places_moved_with_an_island_keep_their_place_on_the_globe():
+    s = slots(shape("FSM"))
+    assert np.ptp(s.lonlat[:, 0]) > 4  # Pohnpei and Kosrae really lie 550 km apart
+    assert np.ptp(s.xy[:, 0]) * s.half_km < 450  # and are drawn closer
+
+
 def test_far_territory_is_left_out():
     assert slots(shape("FRA")).half_km < 700  # without French Guiana
 

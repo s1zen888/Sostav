@@ -9,6 +9,9 @@ export const KM = R / 6371
 export const RAISED_HALF = 26
 export const RAISED_ALTITUDE = 9
 
+/** Lower face of the continents. */
+export const KEEL = 2.4
+
 /** The planet is turned so that the chosen country sits on top: x east, y up, z south. */
 export function globeTurn(lon: number, lat: number): Matrix4 {
   const [l, p] = [(lon * Math.PI) / 180, (lat * Math.PI) / 180]
@@ -34,6 +37,12 @@ export function raise(u: number): { amount: number; altitude: number } {
 
 /** How far the wave that builds the rest of the planet has run; 0 = nothing yet, 1 = finished. */
 export const wave = (u: number): number => step(0.56, 0.92, u)
+
+/** Share of the wave's run that one item needs. */
+export const RISE = 0.13
+
+/** How far a cell has risen; `far` is its distance from where the wave starts, 0…1. The planet repeats this on the graphics card. */
+export const waveUp = (time: number, far: number): number => ease(step(0, 1, (time - far * (1 - RISE)) / RISE))
 
 /** Height of a country on the planet: the logarithm of what it sells abroad per inhabitant, in dollars. */
 export function terrace(perHead: number): number {

@@ -35,6 +35,8 @@ export class Pilot {
   private held: { dx: number; dy: number } | null = null
   /** second half of a long jump: when the camera starts to come down again, and where to */
   private descent: { after: number; u: number; seconds: number } | null = null
+  /** the furthest the camera may back away; a tall country is looked at from further than the flight does */
+  private furthest = 1
   private leash: { lon: number; lat: number; reach: number } | null = null
 
   constructor(view: View) {
@@ -58,7 +60,10 @@ export class Pilot {
     if (to.lon !== undefined) this.lon.set(to.lon)
     if (to.lat !== undefined) this.lat.set(to.lat)
     if (to.u !== undefined) this.u.set(to.u)
-    if (to.zoom !== undefined) this.zoom.set(Math.log(to.zoom))
+    if (to.zoom !== undefined) {
+      this.furthest = Math.min(1, to.zoom)
+      this.zoom.set(Math.log(to.zoom))
+    }
   }
 
   /** Returns the seconds the flight will take. */
@@ -71,6 +76,7 @@ export class Pilot {
     this.held = this.descent = this.leash = null
     this.lon.to(goal.lon, seconds)
     this.lat.to(goal.lat, seconds)
+    this.furthest = Math.min(1, goal.zoom)
     this.zoom.to(Math.log(goal.zoom), seconds)
     // Close to the ground nothing between two far countries would be seen, so the camera backs away first.
     const top = Math.max(from.u, goal.u) + 0.36 * clamp((apart(from, goal) - 12) / 50, 0, 1)
@@ -108,7 +114,7 @@ export class Pilot {
 
   /** Multiplies the closeness of the camera. */
   closer(factor: number): void {
-    this.zoom.to(clamp(this.zoom.target + Math.log(factor), 0, Math.log(NEAREST)), 0.5)
+    this.zoom.to(clamp(this.zoom.target + Math.log(factor), Math.log(this.furthest), Math.log(NEAREST)), 0.5)
   }
 
   step(dt: number): void {

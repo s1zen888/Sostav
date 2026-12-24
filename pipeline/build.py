@@ -92,6 +92,7 @@ def build(
             everyone[index[iso]]["slot"] = {
                 "spacing": round(s.spacing, 5), "km": round(s.half_km, 1),
                 "lon": round(s.centre[0], 4), "lat": round(s.centre[1], 4),
+                "box": [round(float(v), 3) for v in np.abs(s.xy).max(0)],
             }
     for res in (3, 4):
         cells = [
