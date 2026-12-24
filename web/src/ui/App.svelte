@@ -21,7 +21,7 @@
   import Years from './Years.svelte'
   import { caution, countryOptions, facts, lossOf, mainGood, money, nameOf, NO_SUCH, share, titleOf, type Facts } from './words'
 
-  let { meta, store, library, reckoner, hit, crowded, ends, marks, trouble }: { meta: Meta; store: Store; library: Library; reckoner: Reckoner; marks: Readable<Places | null>; hit: Readable<Hit | null>; crowded: Readable<number>; ends: Readable<Ends | null>; trouble: Readable<boolean> } = $props()
+  let { meta, store, library, reckoner, hit, crowded, ends, marks, trouble, ended }: { /** the story has come to its end, where it already is the map */ ended: Readable<boolean>; meta: Meta; store: Store; library: Library; reckoner: Reckoner; marks: Readable<Places | null>; hit: Readable<Hit | null>; crowded: Readable<number>; ends: Readable<Ends | null>; trouble: Readable<boolean> } = $props()
 
   // svelte-ignore state_referenced_locally
   let s: State = $state.raw(store.get())
@@ -210,27 +210,32 @@
       {#if failed || unanswered || $trouble}{@render lost()}{/if}
     </section>
     {/if}
-    <footer>
-      {#if s.what}
-        <div class="row" out:fade={{ duration: 130 }}><Ask {meta} {store} what={s.what} spare={s.spare} {biggest} /></div>
-      {:else}
-        <div class="row" out:fade={{ duration: 130 }}>
-        <Controls direction={s.direction} choose={(direction) => store.set({ direction })} />
-        <Years {meta} {library} year={s.year} direction={s.direction} choose={(year) => store.set({ year })} />
-        <button class="whatif" onclick={() => (s.country ? store.set({ what: { who: s.country } }) : (asking = true))}>Что если…</button>
-        </div>
-      {/if}
-    </footer>
     {#if comparing}
       <Picker
         title="С какой страной сравнить" placeholder="Сравнить с" empty={NO_SUCH} options={(query) => countryOptions(query, meta, biggest).filter((o) => o.id !== s.country)}
         choose={(versus) => store.set({ versus })} close={() => (comparing = false)}
       />
     {/if}
+  {:else if $marks}
+    <Marks {meta} {marks} words={['#story .without h2 .line', '#story .without']} />
+  {/if}
+
+  {#if s.mode === 'map' || $ended}
+    <footer>
+      {#if s.what}
+        <div class="row" out:fade={{ duration: 130 }}><Ask {meta} {store} what={s.what} spare={s.spare} {biggest} /></div>
+      {:else}
+        <div class="row" out:fade={{ duration: 130 }}>
+        <Controls direction={s.direction} choose={(direction) => store.set({ mode: 'map', direction })} />
+        <Years {meta} {library} year={s.year} direction={s.direction} choose={(year) => store.set({ mode: 'map', year })} />
+        <button class="whatif" onclick={() => (s.country ? store.set({ what: { who: s.country } }) : (asking = true))}>Что если…</button>
+        </div>
+      {/if}
+    </footer>
     {#if asking}
       <Picker
         title="Какую страну отключить" placeholder="Кого отключить" empty={NO_SUCH} options={(query) => countryOptions(query, meta, biggest)}
-        choose={(who) => store.set({ what: { who } })} close={() => (asking = false)}
+        choose={(who) => store.set({ mode: 'map', what: { who } })} close={() => (asking = false)}
       />
     {/if}
   {/if}

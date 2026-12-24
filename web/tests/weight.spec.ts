@@ -41,7 +41,16 @@ for (const { device, limits, quality, viewport, unused } of [
     const story = listen(page)
     await page.goto(`http://127.0.0.1:${PORT}/?q=${quality}`)
     await fine(page)
-    const first = sum(story) // together with all the close-ups, which arrive after the first picture
+    // The first scenes together with all their close-ups; what the later ones need is asked for after that, Vietnam first.
+    await page.waitForSelector('html[data-supplied]', { state: 'attached', timeout: 25_000 })
+    const asks = [...story]
+    const first = sum(asks.slice(0, asks.indexOf('/data/slots/VNM.bin')))
+
+    // The whole story, to its last scene.
+    await page.evaluate(() => scrollTo(0, document.body.scrollHeight))
+    await expect.poll(async () => Number(await page.locator('html').getAttribute('data-p')), { timeout: 15_000 }).toBe(16)
+    await page.waitForTimeout(1500)
+    const told = sum(story)
 
     page.removeAllListeners('request')
     const map = listen(page)
@@ -64,10 +73,11 @@ for (const { device, limits, quality, viewport, unused } of [
     const [what, rest] = [every('/data/what'), every('').filter((f) => !unused.test(f) && !f.startsWith('/data/what/'))]
     const all = sum(rest)
     const largest = Math.max(...what.filter((f) => !f.endsWith('/totals.bin')).map(cost)) + cost('/data/what/totals.bin')
-    console.log(device, JSON.stringify({ first, country, question, largest, all, what: sum(what) }))
+    console.log(device, JSON.stringify({ first, told, country, question, largest, all, what: sum(what) }))
     expect(errors).toEqual([])
     expect(map.size).toBeGreaterThan(40)
     expect(first / MB).toBeLessThanOrEqual(limits.first)
+    expect(told / MB).toBeLessThanOrEqual(limits.all)
     expect(country / MB).toBeLessThanOrEqual(limits.country)
     expect(asked.sort()).toEqual(['/data/what/CHN.bin', '/data/what/totals.bin'])
     expect(Math.max(question, largest) / MB).toBeLessThanOrEqual(limits.country)

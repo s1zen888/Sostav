@@ -5,6 +5,7 @@ import { Spring } from '../view/spring'
 import { allocate } from './allocate'
 import type { Country } from './country'
 import { R, RAISED_ALTITUDE, RAISED_HALF } from './globe'
+import type { Passage } from './stream'
 import { goodsMaterial } from './surface'
 
 /** Items on their way at the same time. */
@@ -138,6 +139,9 @@ export function labels(
 /** What is to be shown: the routes of a country that stands on its plate. */
 export interface Load { country: Country; box: readonly [number, number]; at: { lon: number; lat: number }; all: Route[]; direction: Direction; tall: boolean }
 
+/** Goods on their way from one raised country to another; `size` of one item. */
+export interface Carry extends Passage { size: number }
+
 /** Numbers of one item: four points of its way, the moment it starts at, its own tint. */
 const STRIDE = 14
 
@@ -156,12 +160,15 @@ export class Flows {
   private readonly uTime = uniform(0)
   private readonly uLevel = uniform(0)
   private readonly uSize = uniform(1)
+  /** the first part of every way that stays empty, once the country the goods come from is out of sight */
+  readonly cut = new Spring(0)
+  private readonly uCut = uniform(0)
   /** until time starts to run, every model is on the stage with one item of no size: the card takes all of them in at once */
   private fresh = true
   private idle = 0
   /** seconds since the last change of the choice */
   private calm = 0
-  private next: Load | null = null
+  private next: Load | Carry | null = null
 
   /** `still` = the reader has asked the system for less motion: the goods stand along their ways. */
   constructor(shapes: readonly BufferGeometry[], private readonly still = false) {
@@ -186,11 +193,18 @@ export class Flows {
   }
 
   /** Shows other routes, or none; the ones before them fade first. */
-  show(load: Load | null): void {
+  show(load: Load | Carry | null, atOnce = false): void {
     this.next = load
     this.calm = 0
     this.level.to(0, 0.35)
     this.wake()
+    if (!atOnce) return
+    this.level.set(load ? 1 : 0)
+    this.uLevel.value = this.level.value
+    this.fresh = false
+    this.rest()
+    if (load) this.load(load)
+    this.next = null
   }
 
   /** The reader is here: the goods go on. */
@@ -220,8 +234,10 @@ export class Flows {
       this.next = null
       this.level.to(1, 1.1)
     }
-    const changes = !this.level.resting
+    const changes = !this.level.resting || !this.cut.resting
     this.level.step(dt)
+    this.cut.step(dt)
+    this.uCut.value = this.cut.value
     this.uLevel.value = this.level.value
     if (changes && this.level.resting && !this.level.value) this.rest()
     if (!this.level.value) return changes || this.next !== null
@@ -248,7 +264,40 @@ export class Flows {
     })
   }
 
-  private load({ country, box, at, all, direction, tall }: Load): void {
+  private load(load: Load | Carry): void {
+    if ('ways' in load) return this.carry(load)
+    this.cut.set(0)
+    this.lead(load)
+  }
+
+  private carry({ ways, frame, size }: Carry): void {
+    this.ends = []
+    this.threads = []
+    this.object.matrix.copy(frame)
+    this.object.updateMatrixWorld(true)
+    this.uSize.value = size
+    const counts = new Uint16Array(this.meshes.length)
+    ways.forEach(({ group, way }, n) => this.put(counts, group, way, (n * 0.61803) % 1, (n * 0.41421) % 1))
+    this.send(counts)
+  }
+
+  private put(counts: Uint16Array, group: number, way: Way, start: number, tint: number): void {
+    const { array } = this.numbers[group]!
+    const row = counts[group]!++ * STRIDE
+    way.forEach((p, i) => p.toArray(array, row + i * 3))
+    array[row + 12] = start
+    array[row + 13] = tint
+  }
+
+  private send(counts: Uint16Array): void {
+    this.meshes.forEach((mesh, g) => {
+      mesh.geometry.instanceCount = counts[g]!
+      mesh.visible = counts[g]! > 0
+      if (counts[g]) this.numbers[g]!.needsUpdate = true
+    })
+  }
+
+  private lead({ country, box, at, all, direction, tall }: Load): void {
     this.object.matrix.copy(country.object.matrix)
     this.object.updateMatrixWorld(true)
     this.uSize.value = Math.max(0.5, country.itemRadius * 0.95)
@@ -272,23 +321,15 @@ export class Flows {
       const end = this.ends[k]!.place
       const nearest = new Map<number, Vector3[]>()
       groups.forEach((g, n) => {
-        const numbers = this.numbers[g]
-        if (!numbers) return
+        if (!this.numbers[g]) return
         // It leaves from the nearest goods of its kind, so the way over the rest of the country is short.
         let near = nearest.get(g)
         if (!near) nearest.set(g, (near = (places.get(g) ?? [middle]).toSorted((a, b) => a.distanceToSquared(end) - b.distanceToSquared(end)).slice(0, 40)))
         const from = near[(n * 3) % near.length]!
-        const row = counts[g]!++ * STRIDE
-        path(from, angles[k]!, reach, direction).forEach((p, i) => p.toArray(numbers.array, row + i * 3))
-        numbers.array[row + 12] = (n + 0.5) / groups.length + k * 0.137
-        numbers.array[row + 13] = (n * 0.61803 + k * 0.31) % 1
+        this.put(counts, g, path(from, angles[k]!, reach, direction), (n + 0.5) / groups.length + k * 0.137, (n * 0.61803 + k * 0.31) % 1)
       })
     })
-    this.meshes.forEach((mesh, g) => {
-      mesh.geometry.instanceCount = counts[g]!
-      mesh.visible = counts[g]! > 0
-      if (counts[g]) this.numbers[g]!.needsUpdate = true
-    })
+    this.send(counts)
   }
 
   /** The same curve as along(), computed on the graphics card from the time. */
@@ -298,7 +339,7 @@ export class Flows {
     const t = fract(this.uTime.add(way.x))
     const s = float(1).sub(t)
     const place = a.mul(s.mul(s).mul(s)).add(b.mul(s.mul(s).mul(t).mul(3))).add(c.mul(s.mul(t).mul(t).mul(3))).add(d.mul(t.mul(t).mul(t)))
-    const size = smoothstep(0, 0.07, t).mul(smoothstep(0, 0.1, s)).mul(this.uLevel).mul(this.uSize)
+    const size = smoothstep(this.uCut, this.uCut.add(0.07), t).mul(smoothstep(0, 0.1, s)).mul(this.uLevel).mul(this.uSize)
     const spin = t.mul(5).add(way.y.mul(6.283))
     const lean = sin(t.mul(Math.PI)).mul(0.55)
     const turned = (v: Node<'vec3'>) => {

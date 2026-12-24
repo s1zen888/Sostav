@@ -4,12 +4,12 @@ import { writable } from 'svelte/store'
 import { createRenderer, finisher, NoGraphicsError } from './engine/renderer'
 import { DESK, firstLevel, Governor, LOOKS, PHONE, TOP, type Level } from './engine/quality'
 import { createStage } from './engine/stage'
-import { fly, tour } from './bench'
+import { fly, ride, tour } from './bench'
 import { Library } from './data/library'
 import { loadMeta, type Meta } from './data/load'
 import { follow, fromQuery, START, Store, type State } from './state/state'
 import { Page } from './story/page'
-import { FLIGHT, LENGTH, moment, type Places } from './story/score'
+import { FLIGHT, LENGTH, moment, stillAt, type Places } from './story/score'
 import { supply, type Supply } from './story/supply'
 import { factsOf } from './story/words'
 import { gestures } from './view/gestures'
@@ -48,6 +48,9 @@ const trouble = writable(false)
 const ends = writable<Ends | null>(null)
 /** Where the numbers of the countries hurt by a loss stand. */
 const marks = writable<Marks | null>(null)
+const ended = writable(false)
+/** The files of the later scenes; they outlive a lost graphics card as well. */
+let given: Supply | null = null
 
 async function choice(): Promise<Known> {
   const meta = await loadMeta()
@@ -55,7 +58,7 @@ async function choice(): Promise<Known> {
   follow(store, meta, window)
   const library = new Library(meta)
   const reckoner = new Reckoner(meta)
-  mount(App, { target: document.querySelector('#ui')!, props: { meta, store, library, reckoner, hit, crowded, ends, marks, trouble } })
+  mount(App, { target: document.querySelector('#ui')!, props: { meta, store, library, reckoner, hit, crowded, ends, marks, trouble, ended } })
   return { meta, store, library, reckoner }
 }
 
@@ -95,11 +98,12 @@ async function boot(life: AbortController): Promise<void> {
   const places = Object.fromEntries((['AGO', 'VNM', 'JPN', 'CHN'] as const).map((k) => [k, meta.countries.find((c) => c.iso3 === k && c.slot)!.slot!])) as unknown as Places
   const write = () => {
     const words = new Page(story, meta.countries[world.home]!.ru, world.opening, onward)
-    if (rest) words.fill(factsOf(meta, (year) => rest!.sells.get(year)!, rest.japan, rest.outcome))
+    if (rest) words.fill(told(rest))
     return words
   }
+  const told = ({ sells, japan, outcome }: Supply) => factsOf(meta, (year) => sells.get(year)!, japan, outcome)
   /** What the scenes after the flight are made from. Until it is here, the story waits at the whole planet. */
-  let rest: Supply | null = null
+  let rest = given
   let page = mode === 'story' ? write() : null
   let fetching = false
   const provide = async () => {
@@ -107,9 +111,10 @@ async function boot(life: AbortController): Promise<void> {
     fetching = true
     trouble.set(false)
     try {
-      rest = await supply(library, reckoner, meta)
+      given = await supply(library, reckoner, meta)
       alive()
-      page?.fill(factsOf(meta, (year) => rest!.sells.get(year)!, rest.japan, rest.outcome))
+      rest = given
+      page?.fill(told(rest))
       root.dataset.supplied = 'true'
       if (still === null) goal = read()
     } catch {
@@ -129,7 +134,12 @@ async function boot(life: AbortController): Promise<void> {
   }
   // The length of the page changes with the window, so the place in the story is kept as a share of it.
   const share = () => Math.min(1, Math.max(0, scrollY / Math.max(1, story.offsetHeight - holder.offsetHeight)))
-  const read = () => Math.min(rest ? LENGTH : FLIGHT, share() * LENGTH)
+  /** The reader has asked the system for less motion: the story is a row of still pictures. */
+  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
+  const read = () => {
+    const at = Math.min(rest ? LENGTH : FLIGHT, share() * LENGTH)
+    return calm ? stillAt(at) : at
+  }
   if (mode === 'story' && still !== null && still > FLIGHT) await provide()
   let goal = still === null ? read() : Math.min(rest ? LENGTH : FLIGHT, still)
   let p = goal
@@ -157,7 +167,7 @@ async function boot(life: AbortController): Promise<void> {
   const show = (at: number, atOnce = false) => {
     const now = moment(at, places, camera.aspect)
     world.tell(now, rest, atOnce)
-    page?.show(at, now.goods.year)
+    ended.set(page?.show(at, now.goods.year) ?? false)
     root.dataset.p = at.toFixed(4)
     root.dataset.u = now.view.u.toFixed(5)
   }
@@ -166,6 +176,21 @@ async function boot(life: AbortController): Promise<void> {
     if (mode === 'story') show(Math.min(at, rest ? LENGTH : FLIGHT), true)
     world.touch()
     world.step(clock, 0)
+  }
+  let cutting = false
+  /** To another still picture, through the colour of the water. */
+  const cut = () => {
+    if (cutting) return
+    cutting = true
+    root.dataset.cut = ''
+    setTimeout(() => {
+      cutting = false
+      if (life.signal.aborted || mode !== 'story') return
+      p = goal
+      place(p)
+      stale = true
+      delete root.dataset.cut
+    }, 200)
   }
   // Everything the flight will need is compiled now, so nothing stutters on the way.
   const finish = finisher(renderer, backend)
@@ -230,8 +255,10 @@ async function boot(life: AbortController): Promise<void> {
 
   if (query.has('bench')) {
     const seconds = Number(query.get('secs')) || 20
-    const result = query.get('bench') === 'map'
-      ? await tour(renderer, backend, world, library, meta, reckoner)
+    const way = query.get('bench')
+    if (way === 'story') await Promise.all([world.refine(), provide()])
+    const result = way === 'map' ? await tour(renderer, backend, world, library, meta, reckoner)
+      : way === 'story' ? await ride(renderer, backend, (at, dt) => { show(at); world.step((clock += dt), dt); world.lens.render() })
       : await fly(renderer, backend, (u) => { place(u * FLIGHT); world.lens.render() }, seconds)
     root.dataset.bench = JSON.stringify({ level: governor.level, ...result })
     root.dataset.ready = 'true'
@@ -258,6 +285,7 @@ async function boot(life: AbortController): Promise<void> {
     if (now.mode === 'map') {
       mode = 'map'
       root.dataset.mode = mode
+      ended.set(false)
       try {
         await world.show(now, false, hurried)
       } catch (err) {
@@ -363,7 +391,8 @@ async function boot(life: AbortController): Promise<void> {
     let moved = false
     if (query.get('hold') !== '1') {
       const dt = Math.min(0.05, Math.max(0, gap / 1000))
-      if (mode === 'story' && p !== goal) {
+      if (mode === 'story' && p !== goal && calm) cut()
+      else if (mode === 'story' && p !== goal) {
         p = damp(p, goal, 5, dt)
         if (Math.abs(goal - p) < 1e-4) p = goal
         show(p)

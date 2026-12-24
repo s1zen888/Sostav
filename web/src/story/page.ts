@@ -23,11 +23,11 @@ export const cues: readonly Cue[] = [
   ...lines(4, 'change', 3, [6.58, 6.75], [9.52, 9.75]),
   ...lines(4, 'year', 1, [6.6, 6.85], [9.6, 9.85]),
   ...lines(4, 'good', 1, [6.6, 6.88], [9.65, 9.9]),
-  ...lines(5, 'others', 3, [9.98, 10.25], [11.72, 11.88]),
-  ...lines(5, 'places', 1, [10.8, 11.1], [11.75, 11.95]),
-  ...lines(6, 'without', 3, [12, 12.25], [14.3, 14.45]),
-  ...lines(6, 'hurt', 1, [12.15, 12.4], [14.32, 14.5]),
-  ...lines(6, 'caution', 1, [12.2, 12.45], [14.32, 14.5]),
+  ...lines(5, 'others', 3, [10.72, 10.95], [11.82, 11.95]),
+  ...lines(5, 'places', 1, [10.9, 11.15], [11.84, 12]),
+  ...lines(6, 'without', 3, [12.05, 12.3], [14.3, 14.45]),
+  ...lines(6, 'hurt', 1, [12.2, 12.45], [14.32, 14.5]),
+  ...lines(6, 'caution', 1, [12.25, 12.5], [14.32, 14.5]),
   ...lines(7, 'yours', 3, [14.7, 15], null),
   ...lines(7, 'onward', 1, [15, 15.3], null),
 ]
@@ -59,13 +59,12 @@ export class Page {
         <p>${say('good', 'Больше всего: <span data-fact="good"></span>')}</p></div>
       <div class="say"><h2>${say('others', 'Каждая страна', 'сложена', 'и из чужого')}</h2>
         <p class="sum">${say('places', 'Япония: <span data-fact="places"></span> мест из 1000 занимают товары из Вьетнама')}</p></div>
-      <div class="say"><h2>${say('without', 'Уберите одного,', 'и видно, кто', 'на нём держался')}</h2>
+      <div class="say without"><h2>${say('without', 'Уберите одного,', 'и видно, кто', 'на нём держался')}</h2>
         <p class="sum">${say('hurt', 'Без Китая <b data-fact="hurt"></b> странам из <span data-fact="of"></span> нечем заменить больше 5% покупок')}</p>
         <p class="note">${say('caution', `Страны от 1 млн жителей. ${caution(START.spare)}`)}</p></div>
       <div class="say"><h2>${say('yours', 'Теперь', 'попробуйте', 'сами')}</h2>
         <p class="onward">${say('onward', '<button>Поверните планету или выберите страну</button>')}</p>
-      </div>
-      <p class="sources">Данные: <a href="https://www.cepii.fr/CEPII/en/bdd_modele/bdd_modele_item.asp?id=37">CEPII, BACI</a>, редакция HS92, 1995–${START.year} годы (<a href="https://github.com/etalab/licence-ouverte/blob/master/open-licence.md">Etalab 2.0</a>). Население: ООН, <a href="https://population.un.org/wpp/">World Population Prospects 2024</a> (<a href="https://creativecommons.org/licenses/by/3.0/igo/">CC BY 3.0 IGO</a>). Границы: Natural Earth.</p>
+        <p class="sources">Данные: <a href="https://www.cepii.fr/CEPII/en/bdd_modele/bdd_modele_item.asp?id=37">CEPII, BACI</a>, редакция HS92, 1995–${START.year} годы (<a href="https://github.com/etalab/licence-ouverte/blob/master/open-licence.md">Etalab 2.0</a>). Население: ООН, <a href="https://population.un.org/wpp/">World Population Prospects 2024</a> (<a href="https://creativecommons.org/licenses/by/3.0/igo/">CC BY 3.0 IGO</a>). Границы: Natural Earth.</p></div>
     </div>`
     const all = [...root.querySelectorAll<HTMLElement>('[data-cue]')]
     this.rows = all.map((el, k) => ({ cue: cues[k]!, line: el.firstElementChild as HTMLElement }))
@@ -86,7 +85,8 @@ export class Page {
     for (const name of ['places', 'hurt', 'of'] as const) this.put(name, facts[name])
   }
 
-  show(p: number, year: number): void {
+  /** Moves the words to their place; true at the end, where the story is the map already. */
+  show(p: number, year: number): boolean {
     for (const { cue, line } of this.rows) {
       line.style.setProperty('--in', String(cue.in ? part(p, cue.in) : 1))
       line.style.setProperty('--out', String(cue.out ? part(p, cue.out) : 0))
@@ -103,5 +103,6 @@ export class Page {
     const html = document.documentElement
     html.toggleAttribute('data-end', end === 1)
     html.style.setProperty('--dusk', String(1 - part(p / FLIGHT, [0.36, 0.5])))
+    return end === 1
   }
 }

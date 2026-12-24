@@ -87,6 +87,8 @@ const shortest = (a: number) => wrap(a, Math.PI / 3)
  * top of the planet (y up); the object itself carries the turn that puts it in its geographic place. The buffers
  * belong to the object, not to the country, so going from country to country takes no memory on the graphics card.
  */
+/** How high a picked place stands, in sizes of an item. */
+const COLUMN = 8
 /** Seconds in which the group under the pointer comes up. */
 const LIFT = 0.45
 
@@ -102,6 +104,9 @@ export class Country {
   focus: number | null = null
   /** null = over its own land */
   seat: Seat | null = null
+  /** places that stand out while `out` is 1: the goods the words count */
+  picked: Uint8Array | null = null
+  readonly out = new Spring(0)
 
   private readonly fields: Field[]
   private readonly slab: InstancedMesh
@@ -140,6 +145,8 @@ export class Country {
     this.turnover.settle(goods.items)
     this.focus = null
     this.risen.forEach((r) => r.set(0))
+    this.picked = null
+    this.out.set(0)
     this.settleIn(goods)
   }
 
@@ -168,7 +175,7 @@ export class Country {
 
   /** True while the goods change or a group rises, that is while a still camera needs new frames. */
   busy(now: number): boolean {
-    return now < this.turnover.end || this.risen.some((r, g) => !r.resting || r.target !== (g === this.focus ? 1 : 0))
+    return now < this.turnover.end || !this.out.resting || this.risen.some((r, g) => !r.resting || r.target !== (g === this.focus ? 1 : 0))
   }
 
   /**
@@ -186,6 +193,7 @@ export class Country {
       r.to(g === this.focus ? 1 : 0, LIFT)
       r.step(dt)
     })
+    this.out.step(dt)
 
     const [pos, foot, up, east, south, scale] = [0, 1, 2, 3, 4, 5].map(() => new Vector3()) as [Vector3, Vector3, Vector3, Vector3, Vector3, Vector3]
     const [m, basis, turn, spin, tilt] = [new Matrix4(), new Matrix4(), new Quaternion(), new Quaternion(), new Quaternion()]
@@ -216,7 +224,10 @@ export class Country {
       let radius = (this.itemRadius + (it.home.radius * merged - this.itemRadius) * k) * (it.first ? 1 : 1 - k)
       if (from) radius *= 1 + (waveUp(edge!.wave, Math.acos(Math.min(1, Math.max(-1, it.home.dir.dot(from)))) / Math.PI) - 1) * k
 
-      const thick = SLAB + (it.home.thick - SLAB) * k ** 6
+      // A picked place stands on a column of its own.
+      const column = (this.picked?.[n] ? this.out.value : 0) * this.itemRadius * COLUMN * (1 - k)
+      pos.addScaledVector(up, column)
+      const thick = SLAB + (it.home.thick - SLAB) * k ** 6 + column
       spin.setFromAxisAngle(Y, Math.PI / 6 + shortest(it.home.turn - Math.PI / 6) * k)
       turn.setFromRotationMatrix(basis).multiply(spin)
       const ground = this.turnover.groundAt(n, now)

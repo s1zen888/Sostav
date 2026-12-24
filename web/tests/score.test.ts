@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import { closeUp } from '../src/shot/camera'
-import { LENGTH, moment, SCENES, type Moment, type Places } from '../src/story/score'
+import { LENGTH, moment, stillAt, SCENES, type Moment, type Places } from '../src/story/score'
 import { START } from '../src/state/state'
 import { apart } from '../src/view/view'
 
@@ -47,7 +47,7 @@ test('two countries at most, and each shows its own side of the trade', () => {
     expect(m.up.length, `at ${p}`).toBeLessThanOrEqual(2)
     for (const { country, own } of m.up) expect(own?.direction).toBe(country === 'VNM' ? 'sells' : 'buys')
   }
-  expect(at(11.05).up.map((c) => c.country)).toEqual(['VNM', 'JPN'])
+  expect(at(10.7).up.map((c) => c.country)).toEqual(['VNM', 'JPN'])
 })
 
 test('a raised country stands as close as on the map', () => {
@@ -79,4 +79,11 @@ test('the scenes follow one another, and a still frame lies inside its own', () 
     expect(b).toEqual(a)
   })
   expect(SCENES.at(-1)!.to).toBe(LENGTH)
+})
+
+test('with less motion every scene is a still picture; the last two are seen from the same place', () => {
+  const seen = new Set<string>()
+  for (let p = 0; p <= LENGTH; p += 0.05) seen.add(JSON.stringify(moment(stillAt(p), places, 1.6).view))
+  expect(seen.size).toBe(6)
+  expect([moment(stillAt(7), places, 1.6).goods.year, moment(stillAt(9), places, 1.6).goods.year]).toEqual([1995, 2024])
 })

@@ -21,6 +21,13 @@ export const SCENES: readonly { from: number; to: number; rest: number }[] = [
   { from: 14.5, to: LENGTH, rest: LENGTH },
 ]
 
+/** Where the story stands for a reader who has asked for less motion: one picture for every scene, and two years of Vietnam. */
+export function stillAt(p: number): number {
+  const scene = SCENES.findIndex((s) => p < s.to)
+  if (scene < 0) return LENGTH
+  return scene === 3 && p < 8.2 ? 7.65 : SCENES[scene]!.rest
+}
+
 export type Star = 'AGO' | 'VNM' | 'JPN' | 'CHN'
 export interface Place { lon: number; lat: number; box: readonly [number, number] }
 export type Places = Record<Star, Place>
@@ -47,7 +54,7 @@ const LANDED = 0.74
 /** China stands a little lower in the picture, so that the south is seen as well. */
 const NORTHERNMOST = 30
 
-const vietnam = track([[7, LANDED], [7.6, UP], [11, UP], [11.4, LANDED]])
+const vietnam = track([[7, LANDED], [7.6, UP], [10.5, UP], [10.9, LANDED]])
 const japan = track([[10.5, LANDED], [11.1, UP], [12.9, UP], [13.4, LANDED]])
 const height = track([[6.5, 1], [7.6, UP], [12.4, UP], [13.4, 1]])
 const low = track([[9.8, 0], [10.4, 20], [10.7, 20], [11.4, 0]])

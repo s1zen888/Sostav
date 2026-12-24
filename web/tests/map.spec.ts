@@ -34,14 +34,17 @@ test('forty countries later the memory is the same', async ({ page }) => {
     await rest(page)
     return page.evaluate(() => ({ geometries: window.sostav.renderer.info.memory.geometries, textures: window.sostav.renderer.info.memory.textures }))
   }
-  let early
+  let early = { geometries: 0, textures: 0 }
   for (const [n, country] of list.entries()) {
     await page.evaluate((c) => window.sostav.store.set({ country: c }), country)
     // Every third choice cuts the flight before it short.
     await page.waitForTimeout(n % 3 ? 350 : 120)
     if (n === 4) early = await memory()
   }
-  expect(await memory()).toEqual(early)
+  // A model reaches the card when it is first in sight, so a few may still come; a leak would leave one for every country.
+  const late = await memory()
+  expect(late.textures).toBe(early.textures)
+  expect(late.geometries - early.geometries).toBeLessThanOrEqual(5)
   expect(await page.evaluate(() => window.sostav.world.live.length)).toBe(1)
 })
 

@@ -19,8 +19,8 @@ import { HOLE } from './allocate'
 import { damp } from './motion'
 import { Country, createPaints, lay, type Goods } from './country'
 import { seats, type Seats } from './pair'
-import { Flows, routes, type Busy } from './flows'
-import { direction as placeOf, globeTurn, R, RAISED_ALTITUDE, wave } from './globe'
+import { Flows, routes, type Busy, type Carry } from './flows'
+import { direction as placeOf, globeTurn, R, RAISED_ALTITUDE, RAISED_HALF, wave } from './globe'
 import { Ground, type Orders, type People } from './ground'
 import { byRank, patches, pierce } from './holes'
 import { loadDetail, loadShapes, type Shapes } from './models'
@@ -28,6 +28,7 @@ import { deepest } from './places'
 import { Planet } from './planet'
 import { prism } from './prism'
 import { grain, Sea, SUN } from './sea'
+import { passage, visitors } from './stream'
 import { STYLE } from './style'
 import { CHANGE, LONGEST_DELAY } from './turnover'
 
@@ -151,6 +152,9 @@ export class World {
   /** goods of the planet that are sorted already and go to the card with the next frame */
   private coming: Trade | null = null
   private turned = -Infinity
+  /** the goods from Vietnam on their way to Japan, and the places they take up there */
+  private cargo: { supply: Supply; load: Carry; seats: Uint8Array } | null = null
+  private carrying = false
   /** degrees the camera stands lower than usual */
   private readonly low = new Spring(0)
   /** 1 on the map, where a raised country leaves room for the words */
@@ -210,6 +214,7 @@ export class World {
       this.low.to(0, 1.2)
     }
     this.flows.show(null)
+    this.carrying = false
     // Without its partners a country is still worth seeing, without its goods or its shape it is not.
     const { what } = state
     const asked = what && reckoner.ask(what, state.spare / 100).then((outcome) => outcome && { what, outcome, gone: this.index(goneIn(what)) })
@@ -323,6 +328,7 @@ export class World {
     if (ticket !== this.ticket) return
     const rig = this.rigs[0]!
     this.flows.show(null)
+    this.carrying = false
     const home: Live = { own: null, key: '', rig, xy, rise: new Spring(1), leaving: false, whole: new Uint8Array(), renewed: null, seat: seated(null) }
     this.live = [home]
     this.cast.clear()
@@ -366,8 +372,47 @@ export class World {
     })
     // One that comes back on the stage shows the right goods from its first frame.
     for (const l of this.live) if (!before.includes(l) && l.key !== this.key(l)) this.seat(l)
+    this.carry(moment, supply, atOnce)
     this.follow(atOnce)
     this.dirty = true
+  }
+
+  /** Lets the goods from Vietnam fly while their scene lasts; those that have come stand out in Japan. */
+  private carry({ stream, arrived }: Moment, supply: Supply | null, atOnce: boolean): void {
+    if (supply && this.cargo?.supply !== supply) this.cargo = this.pack(supply)
+    const { cargo } = this
+    if (!cargo) return
+    if (stream !== this.carrying) {
+      this.carrying = stream
+      this.flows.show(stream ? cargo.load : null, atOnce)
+    }
+    const { cut } = this.flows
+    const empty = arrived ? 0.42 : 0 // where the words stand
+    if (atOnce) cut.set(empty)
+    else if (cut.target !== empty) cut.to(empty, 0.9)
+    const japan = this.cast.get('JPN')
+    if (!japan || !this.live.includes(japan)) return
+    const { rig } = japan
+    rig.picked = cargo.seats
+    const out = stream && arrived ? 1 : 0
+    if (atOnce) rig.out.set(out)
+    else if (rig.out.target !== out) {
+      rig.out.to(out, 0.9)
+      if (out && japan.key === this.key(japan)) rig.change({ ...this.goods(japan), renewed: cargo.seats }, this.now, LONGEST_DELAY)
+    }
+  }
+
+  private pack(supply: Supply): { supply: Supply; load: Carry; seats: Uint8Array } {
+    const { meta, orders } = this.kit
+    const plate = (iso3: 'VNM' | 'JPN', comp: Composition, direction: Direction) => {
+      const country = this.index(iso3)!
+      const xy = supply.slots[iso3]
+      return { items: lay(comp.of(rowOf(meta, country, START.year)), xy, orders.of(direction, country)), xy, slot: meta.countries[country]!.slot! }
+    }
+    const [from, to] = [plate('VNM', supply.sells.get(START.year)!, 'sells'), plate('JPN', supply.buys, 'buys')]
+    const seller = supply.japan.of('buys', START.year).find((p) => p.who === this.index('VNM'))!
+    const seats = visitors(to, seller)
+    return { supply, seats, load: { ...passage(from, to, seats, seller.mix), size: ((from.slot.spacing * RAISED_HALF) / Math.sqrt(3)) * 1.7 } }
   }
 
   /** A country of the story; those after the first one can come only when their files are here. */
@@ -454,11 +499,11 @@ export class World {
     if (this.live.length < before) moving = true
     if (this.planet.step(now)) moving = true
     const up = this.live.find((l) => l.rig.country === this.target)
-    if (this.flows.step(dt, !!up && up.rise.value < UP + 0.01 && !up.rig.busy(now))) moving = true
+    if (this.flows.step(dt, this.carrying || (!!up && up.rise.value < UP + 0.01 && !up.rig.busy(now)))) moving = true
     if (!moving && !this.dirty) return false
     this.dirty = false
     this.place(dt)
-    if (!this.flows.open || !this.pilot.arrived || !this.lifted.resting) this.ends = null
+    if (this.telling || !this.flows.open || !this.pilot.arrived || !this.lifted.resting) this.ends = null
     else this.ends ??= this.project()
     if (!this.trade.loss || this.target !== null || !this.pilot.arrived || this.live.length || now < this.planet.turnover.end) this.marks = null
     else this.marks ??= this.mark(this.trade.loss.outcome)

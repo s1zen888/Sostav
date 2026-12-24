@@ -3,6 +3,7 @@ import type { Library } from './data/library'
 import type { Meta } from './data/load'
 import { finisher, type Backend } from './engine/renderer'
 import { START } from './state/state'
+import { LENGTH, SCENES } from './story/score'
 import type { Reckoner } from './what/reckoner'
 import type { World } from './world/world'
 
@@ -10,7 +11,7 @@ export interface Result {
   gpu: string
   backend: Backend
   size: [number, number]
-  /** median and 95th percentile of the time a frame takes, ms, for the whole way and by its parts (on the map also the longest, and the longest time from one frame to the next, with the work between them) */
+  /** median and 95th percentile of the time a frame takes, ms, for the whole way and by its parts (on the map and in the story also the longest, and the longest time from one frame to the next, with the work between them; in the story last the place where that was) */
   all: [number, number]
   parts: Record<string, number[]>
   /** "what if": the slowest answer once its files are here, ms */
@@ -67,6 +68,37 @@ export async function fly(renderer: WebGPURenderer, backend: Backend, draw: (u: 
     parts: { 'предмет': part(0, 0.15), 'отъезд': part(0.15, 0.5), 'перелёт': part(0.5, 0.7), 'планета': part(0.7, 1.01) },
     frames: gaps.length,
     triangles,
+  }
+}
+
+/** Goes through the whole story in a minute and back in a quarter of one, with everything changing in its own time. */
+export async function ride(renderer: WebGPURenderer, backend: Backend, draw: (p: number, dt: number) => void): Promise<Result> {
+  const finish = finisher(renderer, backend)
+  const times: Record<string, number[]> = {}
+  const pauses: Record<string, [number, number]> = {}
+  let triangles = 0
+  for (const [way, seconds] of [['', 60], [' назад', 15]] as const) {
+    const start = performance.now()
+    let last = start
+    for (let part = 0; part < 1; ) {
+      await new Promise(requestAnimationFrame)
+      const from = performance.now()
+      part = Math.min(1, (from - start) / (seconds * 1000))
+      const p = (way ? 1 - part : part) * LENGTH
+      const name = `сцена ${SCENES.findIndex((s) => p < s.to) + 1 || SCENES.length}${way}`
+      if (from - last > (pauses[name]?.[0] ?? 0)) pauses[name] = [from - last, Math.round(p * 100) / 100]
+      draw(p, Math.min(0.05, (from - last) / 1000))
+      last = from
+      await finish()
+      ;(times[name] ??= []).push(performance.now() - from)
+      triangles = Math.max(triangles, renderer.info.render.triangles)
+    }
+  }
+  return {
+    gpu: await gpuName(renderer, backend), backend, size: [renderer.domElement.width, renderer.domElement.height],
+    all: spread(Object.values(times).flat()),
+    parts: Object.fromEntries(Object.entries(times).map(([k, v]) => [k, [...spread(v), Math.round(Math.max(...v) * 10) / 10, Math.round((pauses[k]?.[0] ?? 0) * 10) / 10, pauses[k]?.[1] ?? 0]])),
+    frames: Object.values(times).flat().length, triangles,
   }
 }
 

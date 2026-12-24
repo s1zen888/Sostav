@@ -26,6 +26,7 @@ for (const u of at) {
     window.sostav[story ? 'tell' : 'show'](x)
     for (let k = 0; k < 3; k++) await new Promise(requestAnimationFrame)
   }, [Number(u), story])
+  if (story) await page.waitForTimeout(1000) // the row at the end comes softly
   await page.screenshot({ path: `${out}/${story ? 'p' : 'u'}${Number(u).toFixed(3)}.png` })
 }
 await browser.close()
