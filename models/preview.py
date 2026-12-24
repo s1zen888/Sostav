@@ -1,4 +1,5 @@
-"""blender -b --factory-startup -P models/preview.py -- <id>: close-up, angle and silhouette of a built model."""
+"""blender -b --factory-startup -P models/preview.py -- <id>: close-up, angle and silhouette of a built model,
+and the three levels of detail side by side in data/work/models/<id>-levels.png."""
 
 import math
 import sys
@@ -12,10 +13,8 @@ id_ = sys.argv[sys.argv.index("--") + 1]
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.import_scene.gltf(filepath=str(ROOT / "data" / "work" / "models" / f"{id_}.glb"))
 sc = bpy.context.scene
-ob = next(o for o in sc.objects if o.name.startswith("lod0"))
-for o in list(sc.objects):
-    if o is not ob:
-        bpy.data.objects.remove(o)
+lods = [next(o for o in sc.objects if o.name.startswith(f"lod{k}")) for k in range(3)]
+ob = lods[0]
 print(id_, [(a.name, a.domain, a.data_type) for a in ob.data.attributes if not a.name.startswith(".")])
 
 
@@ -40,8 +39,10 @@ def material(black: bool):
     return m
 
 
-ob.data.materials.clear()
-ob.data.materials.append(material(False))
+look = material(False)
+for o in lods:
+    o.data.materials.clear()
+    o.data.materials.append(look)
 w = bpy.data.worlds.new("w")
 sc.world = w
 w.use_nodes = True
@@ -64,15 +65,26 @@ sc.render.resolution_x, sc.render.resolution_y = 900, 640
 sc.view_settings.view_transform = "AgX"
 out = ROOT / "reports" / "models"
 out.mkdir(parents=True, exist_ok=True)
-for name, at, aim, lens in (
-    ("near", (1.5, -1.9, 1.75), (0.1, -0.1, 0.62), 50), ("angle", (2.9, -3.6, 2.7), (0, 0, 0.42), 58), ("shape", (2.9, -3.6, 2.7), (0, 0, 0.42), 58),
-):
+
+
+def shoot(path: Path, at, aim, lens: float) -> None:
     cam.location = at
     cam.rotation_euler = (Vector(aim) - Vector(at)).to_track_quat("-Z", "Y").to_euler()
     cam.data.lens = lens
-    if name == "shape":
-        ob.data.materials[0] = material(True)
-        bg.inputs[0].default_value = (1, 1, 1, 1)
-        sc.cycles.samples = 4
-    sc.render.filepath = str(out / f"{id_}-{name}.png")
+    sc.render.filepath = str(path)
     bpy.ops.render.render(write_still=True)
+
+
+for k, o in enumerate(lods):
+    o.location = (2.1 * k, 0.0, 0.0)
+sc.render.resolution_x = 1500
+shoot(ROOT / "data" / "work" / "models" / f"{id_}-levels.png", (2.1, -6.6, 4.6), (2.1, 0, 0.38), 40)
+sc.render.resolution_x = 900
+for o in lods[1:]:
+    bpy.data.objects.remove(o)
+shoot(out / f"{id_}-near.png", (1.5, -1.9, 1.75), (0.1, -0.1, 0.62), 50)
+shoot(out / f"{id_}-angle.png", (2.9, -3.6, 2.7), (0, 0, 0.42), 58)
+ob.data.materials[0] = material(True)
+bg.inputs[0].default_value = (1, 1, 1, 1)
+sc.cycles.samples = 4
+shoot(out / f"{id_}-shape.png", (2.9, -3.6, 3.24), (0, 0, 0.42), 58)  # 35 degrees above the ground

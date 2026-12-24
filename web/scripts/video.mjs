@@ -10,7 +10,7 @@ const browser = await chromium.launch({ channel: 'msedge', args: ['--enable-unsa
 const page = await browser.newPage({ viewport: { width, height } })
 page.on('pageerror', (e) => { console.log('pageerror', e.stack?.slice(0, 900)); process.exit(1) })
 await page.goto('http://127.0.0.1:5190/?hold=1&u=0&q=3')
-await page.waitForSelector('html[data-ready]', { timeout: 25000 })
+await page.waitForSelector('html[data-ready][data-fine]', { timeout: 25000 })
 await page.waitForTimeout(1200)
 for (let k = 0; k < total; k++) {
   // The first and the last second hold still, the flight between them starts and stops softly.

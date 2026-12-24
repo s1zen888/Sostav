@@ -67,7 +67,7 @@ test('a reset while the page is still loading leaves one working scene', async (
     await route.continue()
   })
   await page.goto('/?gl=webgl')
-  await page.waitForRequest('**/models/oil.glb')
+  await page.waitForRequest('**/models/planet.glb')
   await page.evaluate(() => document.querySelector('canvas')!.getContext('webgl2')!.getExtension('WEBGL_lose_context')!.loseContext())
   await page.waitForTimeout(600)
   release()

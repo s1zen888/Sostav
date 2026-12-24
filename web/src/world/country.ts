@@ -3,7 +3,6 @@ import { attribute } from 'three/tsl'
 import { EMPTY } from './allocate'
 import type { PlanetCell } from './planet'
 import { R, RAISED_ALTITUDE, RAISED_HALF, raise } from './globe'
-import type { Lods } from './models'
 import { ease } from './motion'
 import { goodsMaterial } from './surface'
 
@@ -26,10 +25,10 @@ export class Country {
   readonly object = new Group()
   readonly items: Item[]
   readonly itemRadius: number
-  private readonly fields: { group: number; near: InstancedMesh; far: InstancedMesh }[] = []
+  private readonly fields: { group: number; near?: InstancedMesh; far: InstancedMesh; count: number }[] = []
   private readonly slab: InstancedMesh
 
-  constructor(lods: readonly Lods[], tile: BufferGeometry, xy: Float32Array, spacing: number, groups: Uint8Array, cells: readonly PlanetCell[], cellGroups: Uint8Array, axis: Vector3) {
+  constructor(shapes: readonly BufferGeometry[], tile: BufferGeometry, xy: Float32Array, spacing: number, groups: Uint8Array, cells: readonly PlanetCell[], cellGroups: Uint8Array, axis: Vector3) {
     this.itemRadius = (spacing * RAISED_HALF) / Math.sqrt(3)
     const rank = new Map<number, { cells: number[]; size: number; seen: number }>()
     groups.forEach((g) => {
@@ -55,21 +54,31 @@ export class Country {
     })
     this.axis = axis
 
-    const make = (shape: BufferGeometry, count: number, fine: boolean, shadow: boolean) => {
-      const g = shape.clone()
-      g.setAttribute('aSeed', new InstancedBufferAttribute(new Float32Array(count), 1))
-      const mesh = new InstancedMesh(g, goodsMaterial(attribute<'float'>('aSeed', 'float'), fine), count)
-      mesh.frustumCulled = false
-      mesh.castShadow = shadow
-      mesh.receiveShadow = true
-      this.object.add(mesh)
-      return mesh
-    }
-    for (const [group, r] of rank) {
-      if (group === EMPTY) continue
-      this.fields.push({ group, near: make(lods[group]![0], r.size, true, true), far: make(lods[group]![1], r.size, false, true) })
-    }
-    this.slab = make(tile, groups.length, true, false)
+    for (const [group, r] of rank)
+      if (group !== EMPTY) this.fields.push({ group, far: this.make(shapes[group]!, r.size, false, true), count: r.size })
+    this.slab = this.make(tile, groups.length, true, false)
+  }
+
+  /** Groups whose close-up is still missing. */
+  get coarse(): number[] {
+    return this.fields.filter((f) => !f.near).map((f) => f.group)
+  }
+
+  /** Hands over the close-up of a group once it has arrived; until then the middle model stands in. */
+  refine(group: number, shape: BufferGeometry): void {
+    const f = this.fields.find((f) => f.group === group)
+    if (f && !f.near) f.near = this.make(shape, f.count, true, true)
+  }
+
+  private make(shape: BufferGeometry, count: number, fine: boolean, shadow: boolean): InstancedMesh {
+    const g = shape.clone()
+    g.setAttribute('aSeed', new InstancedBufferAttribute(new Float32Array(count), 1))
+    const mesh = new InstancedMesh(g, goodsMaterial(attribute<'float'>('aSeed', 'float'), fine), count)
+    mesh.frustumCulled = false
+    mesh.castShadow = shadow
+    mesh.receiveShadow = true
+    this.object.add(mesh)
+    return mesh
   }
 
   private readonly axis: Vector3
@@ -105,8 +114,8 @@ export class Country {
 
       const s = slot.get(it.group)
       if (s) {
-        const near = pos.distanceTo(eye) < nearLimit * radius
-        const mesh = near ? s.f.near : s.f.far
+        const near = !!s.f.near && pos.distanceTo(eye) < nearLimit * radius
+        const mesh = near ? s.f.near! : s.f.far
         const at = near ? s.near++ : s.far++
         mesh.setMatrixAt(at, m.compose(pos, turn, scale.setScalar(Math.max(1e-4, radius))))
         ;(mesh.geometry.getAttribute('aSeed') as InstancedBufferAttribute).setX(at, it.seed)
@@ -118,6 +127,7 @@ export class Country {
     })
     for (const { f, near, far } of slot.values())
       for (const [mesh, count] of [[f.near, near], [f.far, far]] as const) {
+        if (!mesh) continue
         mesh.count = count
         mesh.visible = count > 0
         mesh.instanceMatrix.needsUpdate = true

@@ -8,7 +8,7 @@ import bpy
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-IDS = ("oil", "copper", "gold", "gas", "transport", "other")
+IDS = tuple(sorted(f.stem for f in (ROOT / "models" / "goods").glob("[a-z]*.py")))
 
 
 def main() -> None:

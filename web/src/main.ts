@@ -147,6 +147,14 @@ async function boot(life: AbortController): Promise<void> {
     return
   }
 
+  // The other close-ups arrive while the reader looks at the first one, and are compiled before they are shown.
+  shot.refine().then(async () => {
+    alive()
+    await renderer.compileAsync(stage.scene, camera)
+    stale = true
+    root.dataset.fine = 'true'
+  }).catch(() => {})
+
   let last = performance.now()
   let frames = 0
   let moving = 0

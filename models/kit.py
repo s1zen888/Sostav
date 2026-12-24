@@ -8,6 +8,8 @@ The web shader adds grain and scratches from these, so no image textures are nee
 """
 
 import math
+import random
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
 import bmesh
@@ -36,8 +38,11 @@ class Model:
     verts: list = field(default_factory=list)
     faces: list = field(default_factory=list)
     surf: list = field(default_factory=list)
+    sharp: float = 38  # degrees between faces from which an edge looks hard
 
-    def add(self, bm: bmesh.types.BMesh, s: Surface, at: Matrix | None = None) -> None:
+    def add(self, bm: bmesh.types.BMesh, s: "Surface | Callable[[Vector], Surface]", at: Matrix | None = None) -> None:
+        """`s` may be a function of the place inside the part, for things of several colours."""
+        own = [s(v.co) for v in bm.verts] if callable(s) else [s] * len(bm.verts)
         if at is not None:
             bm.transform(at)
         bm.normal_update()
@@ -45,15 +50,20 @@ class Model:
         base = len(self.verts)
         self.verts += [v.co.copy() for v in bm.verts]
         self.faces += [[base + v.index for v in f.verts] for f in bm.faces]
-        self.surf += [s] * len(bm.verts)
+        self.surf += own
         bm.free()
 
-    def finish(self, name: str, sharp_deg: float = 38) -> bpy.types.Object:
+    def finish(self, name: str) -> bpy.types.Object:
+        # Every model stands on the ground inside a circle of radius 1.
+        fit = 1 / max(1.0, *(max(abs(v.x), abs(v.y)) for v in self.verts))
+        for v in self.verts:
+            v *= fit
+            v.z = max(0.0, v.z)
         me = bpy.data.meshes.new(name)
         me.from_pydata(self.verts, [], self.faces)
         me.validate()
         me.shade_smooth()
-        me.set_sharp_from_angle(angle=math.radians(sharp_deg))
+        me.set_sharp_from_angle(angle=math.radians(self.sharp))
         ob = bpy.data.objects.new(name, me)
         bpy.context.scene.collection.objects.link(ob)
         ob.modifiers.new("Triangulate", "TRIANGULATE").min_vertices = 5
@@ -185,3 +195,91 @@ def band(path: list[tuple[float, float]], z: float, width: float, thick: float) 
             m = (k + 1) % n
             bm.faces.new((a[k], a[m], b[m], b[k]))
     return bm
+
+
+def loft(rings: Sequence[Sequence[tuple[float, float, float]]], caps: bool = True) -> bmesh.types.BMesh:
+    """Closed rings of equal length joined into a skin; a ring of one point closes the shape."""
+    bm = bmesh.new()
+    rows = [[bm.verts.new(p) for p in ring] for ring in rings]
+    for a, b in zip(rows, rows[1:]):
+        n = max(len(a), len(b))
+        for k in range(n):
+            m = (k + 1) % n
+            if len(a) == 1:
+                bm.faces.new((a[0], b[m], b[k]))
+            elif len(b) == 1:
+                bm.faces.new((a[k], a[m], b[0]))
+            else:
+                bm.faces.new((a[k], a[m], b[m], b[k]))
+    if caps:
+        for row in (rows[0], rows[-1]):
+            if len(row) > 2:
+                bm.faces.new(row)
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:])
+    return bm
+
+
+def tube(path: Sequence[tuple[float, float, float]], r: float | Sequence[float], seg: int = 8, flat: float = 1.0) -> bmesh.types.BMesh:
+    """Round bar along a bent path; `flat` squeezes it towards the ground."""
+    pts = [Vector(p) for p in path]
+    radii = [r] * len(pts) if isinstance(r, (int, float)) else r
+    rings, side = [], None
+    for k, p in enumerate(pts):
+        d = (pts[min(k + 1, len(pts) - 1)] - pts[max(k - 1, 0)]).normalized()
+        if side is None:
+            side = d.cross(Vector((0, 0, 1)) if abs(d.z) < 0.9 else Vector((1, 0, 0))).normalized()
+        side = (side - d * side.dot(d)).normalized()
+        up = side.cross(d)
+        rings.append([tuple(p + (side * math.cos(a) + up * math.sin(a) * flat) * radii[k]) for a in (2 * math.pi * i / seg for i in range(seg))])
+    return loft(rings)
+
+
+def extrude(outline: Sequence[tuple[float, float]], depth: float, bevel: float = 0.0, segments: int = 2) -> bmesh.types.BMesh:
+    """Flat outline in plan, from z = 0 to z = depth."""
+    bm = loft([[(x, y, 0.0) for x, y in outline], [(x, y, depth) for x, y in outline]])
+    if bevel:
+        rim = [e for e in bm.edges if abs(e.verts[0].co.z - e.verts[1].co.z) < 1e-9]
+        bmesh.ops.bevel(bm, geom=rim, offset=bevel, segments=segments, profile=0.5, affect="EDGES")
+    return bm
+
+
+def ball(r: tuple[float, float, float], seg: int, rings: int, bump: Callable[[Vector], float] | None = None) -> bmesh.types.BMesh:
+    """Ellipsoid around the origin; `bump` moves the surface outwards, given the direction from the centre."""
+    out = []
+    for i in range(rings + 1):
+        b = math.pi * i / rings - math.pi / 2
+        row = []
+        for k in range(1 if i in (0, rings) else seg):
+            a = 2 * math.pi * k / seg
+            d = Vector((math.cos(b) * math.cos(a), math.cos(b) * math.sin(a), math.sin(b)))
+            f = 1 + (bump(d) if bump else 0.0)
+            row.append((d.x * r[0] * f, d.y * r[1] * f, d.z * r[2] * f))
+        out.append(row)
+    return loft(out)
+
+
+def lump(rnd: random.Random, r: float, points: int = 14, bevel: float = 0.0) -> bmesh.types.BMesh:
+    """A broken stone: the hull of random points."""
+    bm = bmesh.new()
+    for _ in range(points):
+        d = Vector((rnd.gauss(0, 1), rnd.gauss(0, 1), rnd.gauss(0, 1))).normalized()
+        bm.verts.new(d * r * rnd.uniform(0.82, 1.0))
+    hull = bmesh.ops.convex_hull(bm, input=bm.verts[:])
+    bmesh.ops.delete(bm, geom=[v for v in hull["geom_interior"] if isinstance(v, bmesh.types.BMVert)], context="VERTS")
+    if bevel:
+        bmesh.ops.bevel(bm, geom=bm.edges[:], offset=bevel, segments=1, profile=0.5, affect="EDGES")
+    return bm
+
+
+def oval(a: float, b: float, n: int, power: float = 2.0) -> list[tuple[float, float]]:
+    """Ellipse for power 2, a rounded rectangle for more."""
+    out = []
+    for k in range(n):
+        t = 2 * math.pi * k / n
+        c, s = math.cos(t), math.sin(t)
+        out.append((a * math.copysign(abs(c) ** (2 / power), c), b * math.copysign(abs(s) ** (2 / power), s)))
+    return out
+
+
+def move(x: float, y: float, z: float, turn: float = 0.0, axis: str = "Z") -> Matrix:
+    return Matrix.Translation((x, y, z)) @ Matrix.Rotation(turn, 4, axis)

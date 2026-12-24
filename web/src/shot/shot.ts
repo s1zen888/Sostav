@@ -7,7 +7,7 @@ import type { Stage } from '../engine/stage'
 import { bend, EMPTY, strata } from '../world/allocate'
 import { Country } from '../world/country'
 import { KM, R, direction, globeTurn, terrace, wave } from '../world/globe'
-import { loadModels, type Lods } from '../world/models'
+import { loadDetail, loadShapes, type Shapes } from '../world/models'
 import { prism } from '../world/prism'
 import { createPlanet, KEEL, setWave, type PlanetCell } from '../world/planet'
 import { deepest, landSizes } from '../world/places'
@@ -19,13 +19,13 @@ const YEAR = 2024
 interface Kit {
   meta: Meta
   comp: Composition
-  lods: Lods[]
+  shapes: Shapes
   home: number
   xy: Float32Array
 }
 
 /** Everything that depends on how fine the grid of the planet is. */
-async function build({ meta, comp, lods, home, xy }: Kit, res: 3 | 4): Promise<{ planet: Group; country: Country }> {
+async function build({ meta, comp, shapes, home, xy }: Kit, res: 3 | 4): Promise<{ planet: Group; country: Country }> {
   const [cells, hex] = await Promise.all([loadCells(res), loadHex(res)])
   const slot = meta.countries[home]!.slot!
   const turn = globeTurn(slot.lon, slot.lat)
@@ -76,8 +76,8 @@ async function build({ meta, comp, lods, home, xy }: Kit, res: 3 | 4): Promise<{
   const groups = strata(sells(home), Array.from({ length: places }, (_, k) => xy[k * 2 + 1]! + bend(xy[k * 2]! * 1.6, xy[k * 2 + 1]! * 1.6) * 0.07))
   const tile = prism(-1, 0, '#b9b3a4', 0, 0.85)
   return {
-    planet: createPlanet(lods.map((l) => l[2]), tile, byGroup, all.filter((_, n) => !inHome.has(n)), axis),
-    country: new Country(lods, tile, xy, slot.spacing, groups, mine.map((n) => all[n]!), layers(home, mine), axis),
+    planet: createPlanet(shapes.planet, tile, byGroup, all.filter((_, n) => !inHome.has(n)), axis),
+    country: new Country(shapes.country, tile, xy, slot.spacing, groups, mine.map((n) => all[n]!), layers(home, mine), axis),
   }
 }
 
@@ -109,12 +109,21 @@ export class Shot {
     this.atmosphere()
   }
 
+  /** Fetches the close-ups the opening does not need; resolves when all of them are in place. */
+  async refine(): Promise<void> {
+    const { country, kit } = this
+    await Promise.all(country.coarse.map(async (g) => country.refine(g, await loadDetail(kit.meta.groups[g]!.id))))
+  }
+
   static async load(renderer: WebGPURenderer, stage: Stage, camera: PerspectiveCamera, iso3: string, grid: 3 | 4): Promise<Shot> {
     const meta = await loadMeta()
     const home = meta.countries.findIndex((c) => c.iso3 === iso3 && c.slot)
-    const [comp, xy, lods] = await Promise.all([loadComp(meta, 'sells', YEAR), loadSlots(iso3), loadModels(meta.groups.map((g) => g.id))])
-    const kit = { meta, comp, lods, home, xy }
+    const [comp, xy, shapes] = await Promise.all([loadComp(meta, 'sells', YEAR), loadSlots(iso3), loadShapes(meta.groups.map((g) => g.id))])
+    const kit = { meta, comp, shapes, home, xy }
     const { planet, country } = await build(kit, grid)
+    const values = comp.of(home)
+    const top = values.indexOf(Math.max(...values))
+    country.refine(top, await loadDetail(meta.groups[top]!.id)) // the shot opens on this one
     return new Shot(renderer, stage, camera, kit, grid, planet, country)
   }
 
@@ -122,6 +131,8 @@ export class Shot {
   async regrid(grid: 3 | 4): Promise<void> {
     if (grid === this.grid) return
     const next = await build(this.kit, grid)
+    const missing = new Set(this.country.coarse)
+    await Promise.all(next.country.coarse.filter((g) => !missing.has(g)).map(async (g) => next.country.refine(g, await loadDetail(this.kit.meta.groups[g]!.id))))
     this.stage.scene.remove(this.planet, this.country.object)
     this.planet.children.forEach((m) => {
       ;(m as Mesh).geometry.dispose()
