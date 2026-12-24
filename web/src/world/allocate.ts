@@ -12,18 +12,28 @@ export function allocate(values: readonly number[], n: number): number[] {
   return out
 }
 
+/** Places from north to south. */
+export function southward(north: ArrayLike<number>): Uint32Array {
+  return Uint32Array.from({ length: north.length }, (_, k) => k).sort((a, b) => north[b]! - north[a]! || a - b)
+}
+
 /**
- * Group of every place. Goods lie in layers, like rock: the largest in the north, the smallest in the south,
- * so a country reads as a stacked bar cut to its outline.
+ * Lays goods in layers, like rock, so a country reads as a stacked bar cut to its outline. The order of the layers
+ * belongs to the country and stays the same in every year, only the borders between them move.
  */
-export function strata(values: readonly number[], north: ArrayLike<number>): Uint8Array {
-  const n = north.length
-  const counts = allocate(values, n)
-  const places = Array.from({ length: n }, (_, k) => k).sort((a, b) => north[b]! - north[a]! || a - b)
-  const out = new Uint8Array(n).fill(EMPTY)
+export function fill(values: readonly number[], places: ArrayLike<number>, order: ArrayLike<number>, out: Uint8Array): void {
+  const counts = allocate(values, places.length)
   let at = 0
-  for (const g of counts.map((_, k) => k).sort((a, b) => counts[b]! - counts[a]! || a - b))
+  for (let k = 0; k < order.length; k++) {
+    const g = order[k]!
     for (const end = at + counts[g]!; at < end; at++) out[places[at]!] = g
+  }
+}
+
+/** Group of every place, given how far north the places lie. */
+export function strata(values: readonly number[], north: ArrayLike<number>, order: ArrayLike<number>): Uint8Array {
+  const out = new Uint8Array(north.length).fill(EMPTY)
+  fill(values, southward(north), order, out)
   return out
 }
 

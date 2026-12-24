@@ -8,15 +8,15 @@ test('shares become whole items, largest remainder first', () => {
   expect(allocate([700, 299.6, 0.4], 1000)).toEqual([700, 300, 0])
 })
 
-test('goods lie in layers from north to south, the largest first', () => {
+test('goods lie in layers from north to south in the given order', () => {
   const north = [3, 9, 1, 7, 5, 8, 2, 6, 4, 0]
-  const groups = strata([1, 5, 0, 4], north)
+  const groups = strata([1, 5, 0, 4], north, Uint8Array.of(1, 3, 0, 2))
   const down = north.map((y, n) => ({ y, g: groups[n] })).sort((a, b) => b.y - a.y).map((p) => p.g)
   expect(down).toEqual([1, 1, 1, 1, 1, 3, 3, 3, 3, 0])
 })
 
 test('a country that sells nothing stays empty', () => {
-  expect(Array.from(strata([0, 0], [1, 2, 3]))).toEqual([EMPTY, EMPTY, EMPTY])
+  expect(Array.from(strata([0, 0], [1, 2, 3], Uint8Array.of(0, 1)))).toEqual([EMPTY, EMPTY, EMPTY])
 })
 
 test('layers bend by at most the given amount', () => {

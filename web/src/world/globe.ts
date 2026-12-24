@@ -40,16 +40,3 @@ export function terrace(perHead: number): number {
   if (!(perHead > 0)) return 0
   return 0.5 + 6.5 * step(1.2, 5, Math.log10(perHead))
 }
-
-
-/** How many cells, sorted by distance, the wave has reached; `rise` is the share of its run one cell needs. */
-export function begun(far: ArrayLike<number>, time: number, rise: number): number {
-  if (time <= 0) return 0
-  let [a, b] = [0, far.length]
-  while (a < b) {
-    const m = (a + b) >> 1
-    if (far[m]! * (1 - rise) < time) a = m + 1
-    else b = m
-  }
-  return a
-}

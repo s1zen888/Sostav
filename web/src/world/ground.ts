@@ -1,0 +1,75 @@
+import { Vector3 } from 'three'
+import { HAS_DATA, loadCells, loadHex, NO_DATA, rowOf, type Cells, type Composition, type Direction, type Meta } from '../data/load'
+import { bend, EMPTY, fill, southward } from './allocate'
+import { direction, KM, R, terrace } from './globe'
+import { landSizes } from './places'
+
+const HEX_KM = { 3: 100, 4: 40 } as const
+const BARE = 0.2
+const DISPUTED = 0.1
+
+export interface Orders { of(direction: Direction, country: number): Uint8Array }
+export interface People { of(country: number, year: number): number }
+
+/** The land cut into hexagons: what never changes about them, and who owns which. */
+export class Ground {
+  readonly count: number
+  readonly dirs: Vector3[]
+  /** radians, counter-clockwise from east, to the first corner */
+  readonly turns: Float32Array
+  readonly radii: Float32Array
+  /** a small island as deep as a continent would look like a stick, so its depth follows its size */
+  readonly caps: Float32Array
+  /** cells of every country that has data, in the order of the file */
+  readonly owned = new Map<number, Uint32Array>()
+  private readonly places = new Map<number, Uint32Array>()
+
+  constructor(readonly cells: Cells, hex: Uint8Array, readonly grid: 3 | 4, private readonly meta: Meta) {
+    const n = (this.count = cells.count)
+    this.dirs = Array.from({ length: n }, (_, k) => direction(cells.lon[k]!, cells.lat[k]!))
+    this.turns = Float32Array.from({ length: n }, (_, k) => (hex[k * 2]! / 256) * (Math.PI / 3))
+    this.radii = Float32Array.from({ length: n }, (_, k) => (hex[k * 2 + 1]! / 255) * HEX_KM[grid] * KM * 1.01)
+    const land = landSizes(this.dirs.map((d) => d.clone().multiplyScalar(R)), Array.from(this.radii))
+    this.caps = Float32Array.from({ length: n }, (_, k) => this.radii[k]! * (0.5 + 0.55 * Math.sqrt(land[k]!)))
+
+    const lists = new Map<number, number[]>()
+    for (let k = 0; k < n; k++) {
+      const c = cells.country[k]!
+      if (cells.status[k] !== HAS_DATA || !meta.countries[c]) continue
+      const list = lists.get(c)
+      if (list) list.push(k)
+      else lists.set(c, [k])
+    }
+    for (const [c, list] of lists) {
+      const lat = list.map((k) => cells.lat[k]!)
+      const tall = lat.reduce((a, b) => Math.max(a, b), -90) - lat.reduce((a, b) => Math.min(a, b), 90)
+      const north = list.map((k, i) => lat[i]! + bend(cells.lon[k]! / 4, lat[i]! / 4) * tall * 0.045)
+      this.owned.set(c, Uint32Array.from(list))
+      this.places.set(c, southward(north).map((i) => list[i]!))
+    }
+  }
+
+  static async load(grid: 3 | 4, meta: Meta): Promise<Ground> {
+    const [cells, hex] = await Promise.all([loadCells(grid), loadHex(grid)])
+    return new Ground(cells, hex, grid, meta)
+  }
+
+  /** What lies in every cell in one year. */
+  groups(comp: Composition, orders: Orders, direction: Direction, year: number): Uint8Array {
+    const out = new Uint8Array(this.count).fill(EMPTY)
+    for (const [c, places] of this.places) fill(comp.of(rowOf(this.meta, c, year)), places, orders.of(direction, c), out)
+    return out
+  }
+
+  /** How high every cell stands: exports or imports per inhabitant. */
+  lifts(comp: Composition, people: People, year: number): Float32Array {
+    const out = Float32Array.from(this.cells.status, (s) => (s === NO_DATA || s === HAS_DATA ? BARE : DISPUTED))
+    for (const [c, list] of this.owned) {
+      const row = rowOf(this.meta, c, year)
+      const pop = people.of(row, year)
+      const lift = pop > 0 ? terrace((comp.of(row).reduce((a, b) => a + b, 0) * 1e6) / pop) : BARE
+      for (const k of list) out[k] = lift
+    }
+    return out
+  }
+}

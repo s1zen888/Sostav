@@ -1,7 +1,6 @@
 import { type BufferGeometry, Group, InstancedBufferAttribute, InstancedMesh, type Material, Matrix4, Quaternion, Vector3 } from 'three/webgpu'
 import { attribute } from 'three/tsl'
 import { EMPTY } from './allocate'
-import type { PlanetCell } from './planet'
 import { globeTurn, R, RAISED_ALTITUDE, RAISED_HALF, raise } from './globe'
 import { ease } from './motion'
 import { goodsMaterial } from './surface'
@@ -9,11 +8,22 @@ import { goodsMaterial } from './surface'
 const SLAB = 1.15
 const Y = new Vector3(0, 1, 0)
 
+/** The cell of the planet an item comes from. */
+export interface Home {
+  dir: Vector3
+  /** radians, counter-clockwise from east, to the first corner */
+  turn: number
+  radius: number
+  lift: number
+  /** height of the block of ground under the goods */
+  thick: number
+}
+
 interface Item {
   group: number
   raised: Vector3
   raisedTurn: number
-  home: PlanetCell
+  home: Home
   /** several items can end up in one cell; only the first stays visible there */
   first: boolean
   delay: number
@@ -31,7 +41,7 @@ export class Country {
   private readonly fields: { group: number; near?: InstancedMesh; far: InstancedMesh; count: number }[] = []
   private readonly slab: InstancedMesh
 
-  constructor(shapes: readonly BufferGeometry[], tile: BufferGeometry, xy: Float32Array, spacing: number, groups: Uint8Array, cells: readonly PlanetCell[], cellGroups: Uint8Array, at: { lon: number; lat: number }) {
+  constructor(shapes: readonly BufferGeometry[], tile: BufferGeometry, xy: Float32Array, spacing: number, groups: Uint8Array, cells: readonly Home[], cellGroups: Uint8Array, at: { lon: number; lat: number }) {
     const turn = globeTurn(at.lon, at.lat)
     this.axis = new Vector3(0, 0, 1).applyMatrix4(turn)
     this.object.matrixAutoUpdate = false
