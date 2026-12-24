@@ -1,4 +1,6 @@
 export const EMPTY = 255
+/** Neither goods nor ground: something was here and nobody can bring it back. */
+export const HOLE = 254
 
 /** Split n items in proportion to values: largest remainder, a tie goes to the lower index (as in pipeline/composition.py). */
 export function allocate(values: readonly number[], n: number): number[] {

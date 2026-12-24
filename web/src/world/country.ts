@@ -10,6 +10,8 @@ import { Spring } from '../view/spring'
 /** A country is always a thousand items, each one a thousandth of its trade. */
 export const ITEMS = 1000
 const SLAB = 1.15
+/** How far the ground of an item falls when it breaks away, in sizes of an item. */
+const FALL = 5
 const Y = new Vector3(0, 1, 0)
 
 /** The cell of the planet an item comes from. */
@@ -29,6 +31,8 @@ export interface Goods {
   items: Uint8Array
   homes: readonly Home[]
   homeGroups: Uint8Array
+  /** items that another supplier has brought instead of the same ones */
+  renewed?: Uint8Array
 }
 
 export interface Place {
@@ -130,7 +134,7 @@ export class Country {
   /** Another year or direction: only the items that differ are replaced, `spread` is the delay of the furthest one. */
   change(goods: Goods, now: number, spread: number): void {
     const wide = RAISED_HALF * 1.45
-    this.turnover.retarget(goods.items, Float32Array.from(this.items, (i) => (spread * Math.min(wide, i.raised.length())) / wide), now)
+    this.turnover.retarget(goods.items, Float32Array.from(this.items, (i) => (spread * Math.min(wide, i.raised.length())) / wide), now, goods.renewed)
     this.later = goods
   }
 
@@ -193,7 +197,10 @@ export class Country {
       const thick = SLAB + (it.home.thick - SLAB) * k ** 6
       spin.setFromAxisAngle(Y, Math.PI / 6 + shortest(it.home.turn - Math.PI / 6) * k)
       turn.setFromRotationMatrix(basis).multiply(spin)
-      this.slab.setMatrixAt(n, m.compose(pos, turn, scale.set(Math.max(1e-4, radius), thick, Math.max(1e-4, radius))))
+      const ground = this.turnover.groundAt(n, now)
+      const wide = Math.max(1e-4, radius * ground)
+      foot.copy(pos).addScaledVector(up, -((1 - ground) ** 2) * FALL * radius)
+      this.slab.setMatrixAt(n, m.compose(foot, turn, scale.set(wide, thick * Math.max(0.05, ground), wide)))
 
       const group = this.turnover.groupAt(n, now)
       const f = this.fields[group]

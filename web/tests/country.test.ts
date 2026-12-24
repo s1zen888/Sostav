@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { Vector3 } from 'three'
 import { beforeAll, expect, test, vi } from 'vitest'
 import { loadComp, loadMeta, loadOrder, loadPop, loadSlots, rowOf, type Meta } from '../src/data/load'
-import { EMPTY } from '../src/world/allocate'
+import { EMPTY, HOLE } from '../src/world/allocate'
 import { Country, ITEMS, lay } from '../src/world/country'
 import { Ground, type Orders, type People } from '../src/world/ground'
 import { prism } from '../src/world/prism'
@@ -120,4 +120,19 @@ test('the group under the pointer lifts off softly, not with a jerk', async () =
   expect(steps[0]).toBeLessThan(Math.max(...steps) * 0.8)
   expect(steps.at(-1)).toBeLessThan(1e-3)
   expect(c.busy(0)).toBe(false)
+})
+
+test('a hole has neither goods nor ground, up on the plate and on the planet', async () => {
+  const c = rig()
+  const { place, goods: g } = await goods('KAZ', 'buys', 2024)
+  c.take(place, g)
+  const items = g.items.map((v, n) => (n % 4 ? v : HOLE))
+  c.change({ ...g, items, homeGroups: g.homeGroups.map((v, n) => (n % 4 ? v : HOLE)) }, 0, 0.9)
+  const slab = c.object.children[22] as unknown as { instanceMatrix: { array: Float32Array } }
+  const width = (n: number) => Math.hypot(...slab.instanceMatrix.array.slice(n * 16, n * 16 + 3))
+  for (const u of [0.5, 0.74]) {
+    c.update(u, new Vector3(0, 0, 400), 42, 5, 0.016)
+    expect(drawn(c)).toBe(750)
+    expect(c.items.filter((it, n) => (u === 0.5 || it.first) && width(n) > 1e-3 === (items[n] === HOLE))).toEqual([])
+  }
 })

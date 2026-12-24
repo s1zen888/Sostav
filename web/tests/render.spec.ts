@@ -119,3 +119,47 @@ test('the last scene names the data sources, and only the last one', async ({ pa
   await ready(page)
   await expect(sources).toHaveCSS('opacity', '0')
 })
+
+for (const gl of ['', '&gl=webgl'])
+  test(`through a hole one sees the water, a country without data stays a bare slab${gl && ' (WebGL)'}`, async ({ page }) => {
+    await page.goto(`/?y=2024&q=3${gl}`)
+    await ready(page)
+    const seen = await page.evaluate(async () => {
+      interface Planet { object: { scale: { setScalar(v: number): void } }; ground: { cells: { status: Uint8Array } }; turnover: { to: Uint8Array }; show(...a: unknown[]): void; step(now: number): boolean }
+      const { world, renderer, render } = (window as unknown as { sostav: { world: { planet: Planet; trade: { lifts: Float32Array }; now: number; touch(): void }; renderer: { domElement: HTMLCanvasElement; setAnimationLoop(f: null): void }; render(): void } }).sostav
+      renderer.setAnimationLoop(null)
+      const { planet } = world
+      const picture = async () => {
+        render()
+        const { width, height } = renderer.domElement
+        const c = new OffscreenCanvas(width, height).getContext('2d')!
+        c.drawImage(renderer.domElement, 0, 0)
+        return c.getImageData(0, 0, width, height).data
+      }
+      const difference = (a: Uint8ClampedArray, b: Uint8ClampedArray) => {
+        let [most, many] = [0, 0]
+        for (let n = 0; n < a.length; n++) {
+          const d = Math.abs(a[n]! - b[n]!)
+          most = Math.max(most, d)
+          if (d > 12) many++
+        }
+        return { most, many }
+      }
+      const { status } = planet.ground.cells
+      const pierced = (holes: (n: number) => boolean) => {
+        planet.show(planet.turnover.to.map((g, n) => (holes(n) ? 254 : g)), world.trade.lifts, { x: 0, y: 0, z: 1, dot: () => 1 }, -100, 0)
+        planet.step(-50)
+      }
+      const full = await picture()
+      pierced((n) => status[n] === 0)
+      const bare = await picture()
+      pierced(() => true)
+      const nothing = await picture()
+      planet.object.scale.setScalar(0)
+      const water = await picture()
+      return { full: difference(full, water), bare: difference(bare, water), nothing: difference(nothing, water) }
+    })
+    expect(seen.nothing.most).toBeLessThanOrEqual(2)
+    expect(seen.bare.many).toBeGreaterThan(500)
+    expect(seen.full.many).toBeGreaterThan(seen.bare.many * 3)
+  })

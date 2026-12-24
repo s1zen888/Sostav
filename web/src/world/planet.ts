@@ -8,6 +8,7 @@ import {
 } from 'three/tsl'
 import { EASE_IN, EASE_OUT } from './motion'
 import { KEEL, R, RISE } from './globe'
+import { HOLE } from './allocate'
 import type { Ground } from './ground'
 import { goodsMaterial } from './surface'
 import { CHANGE, LONGEST_DELAY, Turnover } from './turnover'
@@ -15,6 +16,10 @@ import { CHANGE, LONGEST_DELAY, Turnover } from './turnover'
 /** Seconds in which the ground of a cell reaches its new height. */
 const LIFT = 0.9
 const WIDTH = 512
+/** Added to the height a cell goes to: once if the item that leaves is a hole, twice if the one that comes is. */
+const OPEN = 16
+/** How deep the ground of a cell falls when it breaks away. */
+const FALL = 7
 
 /** What an item of a list does: stands in its cell, leaves it, or comes into it. */
 const [STANDS, LEAVES, COMES] = [0, 1, 2]
@@ -42,6 +47,8 @@ export class Planet {
   private readonly tiles: Mesh
   private readonly own: DataTexture[]
   private readonly change: { data: Float32Array; texture: DataTexture }
+  /** heights the cells go to, without the marks of the holes */
+  private readonly goals: Float32Array
   private readonly uWave = uniform(0)
   private readonly uCentre = uniform(new Vector3(0, 0, 1))
   private readonly uNow = uniform(0)
@@ -54,10 +61,11 @@ export class Planet {
     this.turnover = new Turnover(groups)
     const [where, what] = [table(count), table(count)]
     this.change = table(count)
+    this.goals = lifts.slice()
     for (let n = 0; n < count; n++) {
       where.data.set([dirs[n]!.x, dirs[n]!.y, dirs[n]!.z, turns[n]!], n * 4)
       what.data.set([radii[n]!, caps[n]!, cells.country[n]!, 0], n * 4)
-      this.change.data.set([lifts[n]!, lifts[n]!, -1e6, -1e6], n * 4)
+      this.change.data.set([lifts[n]!, lifts[n]! + this.open(n), -1e6, -1e6], n * 4)
     }
     this.own = [where.texture, what.texture, this.change.texture]
     this.tiles = this.field(tile, null, count)
@@ -83,21 +91,22 @@ export class Planet {
   }
 
   /** Changes goods and heights, beginning at the place `from`; `spread` is the delay of the furthest cell in seconds. */
-  show(groups: Uint8Array, lifts: Float32Array, from: Vector3, now: number, spread = LONGEST_DELAY): void {
-    const { dirs, count } = this.ground
+  show(groups: Uint8Array, lifts: Float32Array, from: Vector3, now: number, spread = LONGEST_DELAY, renewed?: Uint8Array): void {
+    const { goals, ground: { dirs, count } } = this
     const delay = new Float32Array(count)
     for (let n = 0; n < count; n++) delay[n] = (spread * (1 - dirs[n]!.dot(from))) / 2
-    this.turnover.retarget(groups, delay, now)
+    this.turnover.retarget(groups, delay, now, renewed)
     const { data, texture } = this.change
     for (let n = 0; n < count; n++) {
       const at = n * 4
       const p = Math.min(1, Math.max(0, (now - data[at + 2]!) / LIFT))
-      if (data[at + 1] !== lifts[n]) {
+      if (goals[n] !== lifts[n]) {
         const waits = now < data[at + 2]!
-        data[at] = data[at]! + (data[at + 1]! - data[at]!) * p * p * (3 - 2 * p)
-        data[at + 1] = lifts[n]!
+        data[at] = data[at]! + (goals[n]! - data[at]!) * p * p * (3 - 2 * p)
+        goals[n] = lifts[n]!
         data[at + 2] = waits ? Math.min(data[at + 2]!, now + delay[n]!) : p < 1 ? now : now + delay[n]!
       }
+      data[at + 1] = goals[n]! + this.open(n)
       data[at + 3] = this.turnover.start[n]!
     }
     texture.needsUpdate = true
@@ -153,6 +162,11 @@ export class Planet {
     }
   }
 
+  private open(cell: number): number {
+    const { from, to } = this.turnover
+    return OPEN * ((from[cell] === HOLE ? 1 : 0) + (to[cell] === HOLE ? 2 : 0))
+  }
+
   private field(shape: BufferGeometry, list: InstancedBufferAttribute | null, count: number): Mesh {
     const g = new InstancedBufferGeometry()
     for (const k of ['position', 'normal', 'paint', 'surface']) g.setAttribute(k, shape.getAttribute(k))
@@ -182,7 +196,8 @@ export class Planet {
     const far = acos(clamp(dir.dot(this.uCentre), -1, 1)).div(Math.PI)
     const t = clamp(this.uWave.sub(far.mul(1 - RISE)).div(RISE), 0, 1)
     const up = float(1).sub(float(1).sub(t.pow(EASE_IN)).pow(EASE_OUT))
-    const lift = mix(change.x, change.y, smoothstep(0, 1, this.uNow.sub(change.z).div(LIFT)))
+    const open = change.y.div(OPEN).floor()
+    const lift = mix(change.x, change.y.sub(open.mul(OPEN)), smoothstep(0, 1, this.uNow.sub(change.z).div(LIFT)))
     const apart = this.uApart
     const left = select(what.z.equal(apart.x), apart.y, float(1)).mul(select(what.z.equal(apart.z), apart.w, float(1)))
 
@@ -194,9 +209,14 @@ export class Planet {
     let size = what.x.mul(up).mul(left) as Float
     let foot = mix(float(R - 9), lift.add(R), up) as Float
     let y = p.y.mul(min(lift.add(KEEL), what.y)).mul(up) as Float
-    if (role) {
-      // The same formula as sizeAt() in turnover.ts.
-      const phase = clamp(this.uNow.sub(change.w).div(CHANGE), 0, 1)
+    // The same formulas as sizeAt() and groundAt() in turnover.ts.
+    const phase = clamp(this.uNow.sub(change.w).div(CHANGE), 0, 1)
+    if (!role) {
+      const hole = select(phase.lessThan(0.5), open.mod(2), open.div(2).floor())
+      const gone = smoothstep(0, 1, abs(float(1).sub(phase.mul(2)))).mul(hole)
+      size = size.mul(float(1).sub(gone)) as Float
+      foot = foot.sub(gone.mul(gone).mul(FALL)) as Float
+    } else {
       const seen = select(role.lessThan(0.5), float(1), select(role.lessThan(1.5), phase.lessThan(0.5).select(float(1), float(0)), phase.lessThan(0.5).select(float(0), float(1))))
       const whole = smoothstep(0, 1, abs(float(1).sub(phase.mul(2)))).mul(seen)
       foot = foot.sub(float(1).sub(whole).mul(what.x).mul(0.8)) as Float

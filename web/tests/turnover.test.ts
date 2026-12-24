@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { fill, southward, strata } from '../src/world/allocate'
+import { fill, HOLE, southward, strata } from '../src/world/allocate'
 import { Turnover } from '../src/world/turnover'
 
 const N = 1000
@@ -92,4 +92,30 @@ test('layers follow the given order, and only their borders move', () => {
   const out = new Uint8Array(100)
   fill([20, 30, 50], southward(north), order, out)
   expect(out).toEqual(strata([20, 30, 50], north, order))
+})
+
+test('an item replaced by the same one leaves and comes back', () => {
+  const t = new Turnover(Uint8Array.of(3, 3))
+  t.retarget(Uint8Array.of(3, 3), Float32Array.of(0.2, 0.2), 0, Uint8Array.of(1, 0))
+  expect(t.at(0, 0.1)).toEqual({ group: 3, size: 1 })
+  expect(t.at(0, 0.65).size).toBeCloseTo(0)
+  expect(t.at(1, 0.65)).toEqual({ group: 3, size: 1 })
+  expect(t.at(0, 1.2)).toEqual({ group: 3, size: 1 })
+  expect(t.end).toBeCloseTo(1.1)
+})
+
+test('the ground goes after the last item and comes before the next one, without a jump', () => {
+  const t = new Turnover(new Uint8Array(N))
+  const holes = () => groups().map((g) => (g < 2 ? HOLE : g))
+  let was = cells.map(() => 1)
+  for (let ms = 0; ms < 3000; ms++) {
+    if (ms % 370 === 0) t.retarget(holes(), delays(), ms / 1000, groups(2))
+    cells.forEach((n) => {
+      const ground = t.groundAt(n, ms / 1000)
+      if (Math.abs(ground - was[n]!) >= 0.02) throw new Error(`cell ${n} jumped from ${was[n]} to ${ground} at ${ms} ms`)
+      if (t.groupAt(n, ms / 1000) !== HOLE && ground !== 1) throw new Error(`an item without ground in cell ${n} at ${ms} ms`)
+      was[n] = ground
+    })
+  }
+  cells.forEach((n) => expect(t.groundAt(n, 100)).toBe(t.to[n] === HOLE ? 0 : 1))
 })

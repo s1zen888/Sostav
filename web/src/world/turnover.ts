@@ -1,3 +1,5 @@
+import { HOLE } from './allocate'
+
 /** Seconds in which one item leaves and the next one comes; with the longest delay a change takes twice as long. */
 export const CHANGE = 0.9
 export const LONGEST_DELAY = 0.9
@@ -32,14 +34,15 @@ export class Turnover {
     return (now - this.start[cell]!) / CHANGE
   }
 
-  retarget(next: Uint8Array, delay: Float32Array, now: number): void {
+  /** A place at rest marked in `renewed` changes its item although the next one is the same. */
+  retarget(next: Uint8Array, delay: Float32Array, now: number, renewed?: Uint8Array): void {
     const { from, to, start } = this
     for (let n = 0; n < next.length; n++) {
       const goal = next[n]!
       const phase = (now - start[n]!) / CHANGE
       if (phase >= 1) {
         from[n] = to[n]!
-        if (goal === to[n]) {
+        if (goal === to[n] && !(renewed?.[n] && goal !== HOLE)) {
           start[n] = RESTING
           continue
         }
@@ -68,6 +71,11 @@ export class Turnover {
 
   sizeAt(cell: number, now: number): number {
     return this.from[cell] === this.to[cell] && this.start[cell] === RESTING ? 1 : sizeAt(this.phase(cell, now))
+  }
+
+  /** How much of the ground of a cell is there, 0…1: a hole opens once the last item has gone. */
+  groundAt(cell: number, now: number): number {
+    return this.groupAt(cell, now) === HOLE ? 1 - this.sizeAt(cell, now) : 1
   }
 
   at(cell: number, now: number): { group: number; size: number } {
