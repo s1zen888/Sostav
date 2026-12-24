@@ -8,6 +8,7 @@
   import type { Reckoner } from '../what/reckoner'
   import type { Ends, Hit, Marks as Places } from '../world/world'
   import Ask from './Ask.svelte'
+  import Compare from './Compare.svelte'
   import Controls from './Controls.svelte'
   import Hover from './Hover.svelte'
   import Marks from './Marks.svelte'
@@ -65,6 +66,7 @@
     return () => (current = false)
   })
   let asking = $state(false)
+  let comparing = $state(false)
   /** on a phone the list of an answer shows three countries, or all of them over the planet */
   let whole = $state(false)
   $effect(() => {
@@ -80,6 +82,10 @@
 
   const chosen = $derived.by(() => {
     const n = s.country ? meta.countries.findIndex((c) => c.iso3 === s.country && c.slot) : -1
+    return n < 0 ? null : n
+  })
+  const second = $derived.by(() => {
+    const n = s.versus ? meta.countries.findIndex((c) => c.iso3 === s.versus && c.slot) : -1
     return n < 0 ? null : n
   })
   const under = $derived($hit?.kind === 'land' && chosen === null ? $hit : null)
@@ -125,7 +131,11 @@
   const topic = $derived.by(() => (pointed ? pointed.good : `${gone ?? ''} ${answered ? titleOf(answered.what, meta) : ''} ${chosen ?? under?.country ?? under?.status ?? ''} ${loaded?.state.direction ?? ''}`))
 </script>
 
-<div class={['ui', s.mode, answered && chosen === null && 'asked', whole && 'whole']} style:--crowded={$crowded}>
+{#snippet lost()}
+  <p class="trouble">Данные не загрузились. Проверьте интернет. <button onclick={again}>Повторить</button></p>
+{/snippet}
+
+<div class={['ui', s.mode, answered && chosen === null && 'asked', whole && 'whole', second !== null && 'pair']} style:--crowded={$crowded}>
   <header>
     <button class="brand" onclick={() => (s.mode === 'story' ? scrollTo({ top: 0, behavior: 'smooth' }) : store.set({ ...START }))}>Состав</button>
     {#if s.mode === 'story'}
@@ -133,6 +143,11 @@
     {/if}
     {#if chosen !== null}
       <button class="quiet" onclick={() => store.set({ country: null })}>Вся планета</button>
+      {#if second !== null}
+        <button class="quiet" aria-label="Закрыть сравнение" onclick={() => store.set({ versus: null })}>Закрыть</button>
+      {:else if !s.what}
+        <button class="quiet" aria-haspopup="dialog" onclick={() => (comparing = true)}>Сравнить с…</button>
+      {/if}
     {/if}
     <Search {meta} {store} {biggest} />
   </header>
@@ -140,8 +155,17 @@
   {#if s.mode === 'map'}
     {#if $crowded < 0.12}<Routes {meta} {ends} choose={(country) => store.set({ country })} />{/if}
     {#if answered && chosen === null && !whole && $crowded < 0.12}<Marks {meta} {marks} choose={(country) => store.set({ country })} />{/if}
+    {#if chosen !== null && second !== null}
+      {#if loaded}
+        <Compare
+          {meta} both={[chosen, second]} comp={loaded.comp} direction={loaded.state.direction} year={loaded.state.year} group={$hit?.kind === 'item' ? $hit.group : null}
+          exchange={(which, iso3) => store.set(which ? { versus: iso3 } : { country: iso3 })}
+        />
+      {/if}
+      {#if failed || $trouble}{@render lost()}{/if}
+    {:else}
     <section class="about" aria-live="polite">
-      <Name text={name} small={!!answered && chosen === null} />
+      <Name text={name} room={answered && chosen === null && innerWidth > innerHeight ? [0.19, 0.15] : null} />
       <div class="facts">
         {#key topic}
           <div class="words" out:fade={{ duration: 130 }}>
@@ -166,10 +190,9 @@
         {/key}
       </div>
       {#if answered}<p class="source caution">{caution(answered.spare)} BACI, редакция HS92, в ценах 2024 года</p>{/if}
-      {#if failed || unanswered || $trouble}
-        <p class="trouble">Данные не загрузились. Проверьте интернет. <button onclick={again}>Повторить</button></p>
-      {/if}
+      {#if failed || unanswered || $trouble}{@render lost()}{/if}
     </section>
+    {/if}
     <footer>
       {#if s.what}
         <Ask {meta} {store} what={s.what} spare={s.spare} {biggest} />
@@ -179,6 +202,12 @@
         <button class="whatif" onclick={() => (s.country ? store.set({ what: { who: s.country } }) : (asking = true))}>Что если…</button>
       {/if}
     </footer>
+    {#if comparing}
+      <Picker
+        title="С какой страной сравнить" placeholder="Сравнить с" empty={NO_SUCH} options={(query) => countryOptions(query, meta, biggest).filter((o) => o.id !== s.country)}
+        choose={(versus) => store.set({ versus })} close={() => (comparing = false)}
+      />
+    {/if}
     {#if asking}
       <Picker
         title="Какую страну отключить" placeholder="Кого отключить" empty={NO_SUCH} options={(query) => countryOptions(query, meta, biggest)}
@@ -196,6 +225,7 @@
     content: ''; position: absolute; inset: 0; opacity: var(--crowded);
     background: linear-gradient(90deg, rgb(8 74 78 / 0.94) 0 30%, transparent 56%), linear-gradient(0deg, rgb(8 74 78 / 0.94) 0 9%, transparent 24%), linear-gradient(180deg, rgb(8 74 78 / 0.9) 0 5%, transparent 15%);
   }
+  .pair::before { background: linear-gradient(0deg, rgb(8 74 78 / 0.94) 0 26%, transparent 40%), linear-gradient(180deg, rgb(8 74 78 / 0.94) 0 22%, transparent 34%); }
   /* Over the shine of the barrels the words at the top need a darker ground. */
   .story::before { content: ''; position: absolute; inset: 0 0 auto; height: 22vh; opacity: var(--dusk, 0); background: linear-gradient(180deg, rgb(3 12 13 / 0.86) 0 30%, transparent); }
   /* The words of the map wait until the camera has left the barrels. */
@@ -212,7 +242,8 @@
   .about p { margin: 0.3em 0 0; max-width: 30em; text-wrap: pretty; }
   .about .sum { margin-top: 0.55em; font: 600 1.9em / 1.05 'Sofia Sans Extra Condensed', sans-serif; }
   .about .trouble { margin-top: 0.9em; }
-  .about .trouble button { text-decoration: underline; text-underline-offset: 0.2em; }
+  .pair > .trouble { position: absolute; inset: 7.4vh var(--side) auto; margin: 0; }
+  .trouble button { text-decoration: underline; text-underline-offset: 0.2em; }
   .about .source { margin-top: 0.9em; font-size: 0.8em; }
   .about b { color: var(--signal); font-weight: 600; }
   /* The list of an answer needs more room, so its headline stands higher. */
@@ -223,7 +254,8 @@
   @media (max-aspect-ratio: 1) {
     .ui { --side: 5vw; font-size: clamp(1rem, 4.2vw, 1.6rem); }
     .map::before { opacity: 1; background: linear-gradient(180deg, rgb(8 74 78 / 0.94) 0 calc(16% + 20% * var(--crowded)), transparent calc(30% + 22% * var(--crowded))), linear-gradient(0deg, rgb(8 74 78 / 0.94) 0 14%, transparent 24%); }
-    header { gap: 1.2em; }
+    .map.pair::before { background: linear-gradient(180deg, rgb(8 74 78 / 0.94) 0 14%, transparent 22%), linear-gradient(0deg, rgb(8 74 78 / 0.94) 0 14%, transparent 20%); }
+    header { gap: 0.9em; }
     .about, .asked .about { top: 8.5vh; width: auto; right: var(--side); }
     .asked.whole::before { opacity: 1; background: linear-gradient(180deg, rgb(8 74 78 / 0.94) 0 66%, transparent 76%), linear-gradient(0deg, rgb(8 74 78 / 0.94) 0 18%, transparent 24%); }
     .about > :global(h2) { position: static; }

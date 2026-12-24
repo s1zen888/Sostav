@@ -1,7 +1,7 @@
 import { BufferGeometry, DynamicDrawUsage, Group, InstancedBufferAttribute, InstancedMesh, Matrix4, Quaternion, Vector3, type MeshStandardNodeMaterial } from 'three/webgpu'
 import { attribute } from 'three/tsl'
 import { bend, EMPTY, strata } from './allocate'
-import { globeTurn, R, RAISED_ALTITUDE, RAISED_HALF, raise, waveUp } from './globe'
+import { arc, globeTurn, R, RAISED_ALTITUDE, RAISED_HALF, raise, waveUp } from './globe'
 import { ease } from './motion'
 import { goodsMaterial } from './surface'
 import { Turnover } from './turnover'
@@ -56,6 +56,16 @@ export function createPaints(): Paints {
   return { coarse: goodsMaterial(seed, false), fine: goodsMaterial(seed, true) }
 }
 
+/** A place on the plate that two countries share; the plate stands wherever the reader looks. */
+export interface Seat {
+  x: number
+  z: number
+  /** 0 = over its own land, 1 = on the shared plate */
+  amount: number
+  /** from the plate to the planet */
+  plate: Matrix4
+}
+
 interface Item {
   raised: Vector3
   raisedTurn: number
@@ -90,6 +100,8 @@ export class Country {
   readonly wanted = new Set<number>()
   /** the group under the pointer rises a little above the others */
   focus: number | null = null
+  /** null = over its own land */
+  seat: Seat | null = null
 
   private readonly fields: Field[]
   private readonly slab: InstancedMesh
@@ -181,13 +193,23 @@ export class Country {
     const far = new Uint16Array(this.fields.length)
     const merged = 1 + (Math.sqrt(this.cover) - 1) * (1 - this.handover(down))
     this.wanted.clear()
+    const seat = this.seat && this.seat.amount > 0 ? this.seat : null
+    const plate = seat && inside.clone().multiply(seat.plate)
+    const top = plate ? arc(Y, new Vector3(0, 1, 0).applyMatrix4(plate), seat!.amount, new Vector3()).normalize() : Y
+    const [own, round] = [new Vector3(), new Vector3()]
 
     this.items.forEach((it, n) => {
       const k = ease(Math.min(1, Math.max(0, (down - it.delay * 0.6) / (1 - 0.35 * 0.6))))
       foot.copy(it.raised).setY(R + RAISED_ALTITUDE)
+      if (plate) {
+        own.copy(foot)
+        arc(own, foot.set(own.x + seat!.x, own.y, own.z + seat!.z).applyMatrix4(plate), seat!.amount, foot)
+      }
       pos.copy(it.home.dir).multiplyScalar(R + it.home.lift)
+      if (plate) arc(foot, pos, k, round)
       pos.lerpVectors(foot, pos, k)
-      up.lerpVectors(Y, it.home.dir, k).normalize()
+      if (plate) pos.lerp(round, seat!.amount) // from the plate the way home may lead around half the planet
+      up.lerpVectors(top, it.home.dir, k).normalize()
       east.crossVectors(this.axis, up).normalize()
       south.crossVectors(east, up)
       basis.makeBasis(east, up, south)

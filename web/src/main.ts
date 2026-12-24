@@ -316,7 +316,7 @@ async function boot(life: AbortController): Promise<void> {
       } else if (at) {
         pointer = [x, y] // a finger has no hover
         tapped = true
-      } else if (mode === 'map' && world.still) store.set({ country: null })
+      } else if (mode === 'map' && world.still) store.set(store.get().versus ? { versus: null } : { country: null })
       stale = true
     },
     hover: (x: number | null, y?: number) => {

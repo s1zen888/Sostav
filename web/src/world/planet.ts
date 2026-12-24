@@ -1,6 +1,6 @@
 import {
   BufferGeometry, DataTexture, DynamicDrawUsage, FloatType, Group, InstancedBufferAttribute, InstancedBufferGeometry, Mesh, NearestFilter, RGBAFormat,
-  Vector3, Vector4, type Material, type MeshStandardNodeMaterial, type Node,
+  Vector2, Vector3, Vector4, type Material, type MeshStandardNodeMaterial, type Node,
 } from 'three/webgpu'
 import {
   abs, acos, attribute, clamp, cos, cross, float, fract, instanceIndex, int, ivec2, min, mix, normalGeometry, normalize, positionGeometry, select, sin,
@@ -52,8 +52,9 @@ export class Planet {
   private readonly uWave = uniform(0)
   private readonly uCentre = uniform(new Vector3(0, 0, 1))
   private readonly uNow = uniform(0)
-  /** two countries that are drawn apart: number, share of the cells left on the planet, twice */
+  /** countries that are drawn apart: number, share of the cells left on the planet, twice; the third one below */
   private readonly uApart = uniform(new Vector4(-1, 0, -1, 0))
+  private readonly uThird = uniform(new Vector2(-1, 0))
   private settled = true
 
   constructor(shapes: readonly BufferGeometry[], tile: BufferGeometry, private readonly ground: Ground, groups: Uint8Array, lifts: Float32Array) {
@@ -84,10 +85,11 @@ export class Planet {
     this.object.visible = time > 0
   }
 
-  /** Leaves out the cells of up to two countries that are drawn on their own; `left` is the share still seen. */
+  /** Leaves out the cells of up to three countries that are drawn on their own; `left` is the share still seen. */
   setApart(countries: readonly { country: number; left: number }[]): void {
-    const [a, b] = countries
+    const [a, b, c] = countries
     this.uApart.value.set(a?.country ?? -1, a?.left ?? 0, b?.country ?? -1, b?.left ?? 0)
+    this.uThird.value.set(c?.country ?? -1, c?.left ?? 0)
   }
 
   /** Changes goods and heights, beginning at the place `from`; `spread` is the delay of the furthest cell in seconds. */
@@ -199,7 +201,7 @@ export class Planet {
     const open = change.y.div(OPEN).floor()
     const lift = mix(change.x, change.y.sub(open.mul(OPEN)), smoothstep(0, 1, this.uNow.sub(change.z).div(LIFT)))
     const apart = this.uApart
-    const left = select(what.z.equal(apart.x), apart.y, float(1)).mul(select(what.z.equal(apart.z), apart.w, float(1)))
+    const left = select(what.z.equal(apart.x), apart.y, float(1)).mul(select(what.z.equal(apart.z), apart.w, float(1))).mul(select(what.z.equal(this.uThird.x), this.uThird.y, float(1)))
 
     const [c, s] = [cos(where.w), sin(where.w)]
     const turned = (v: typeof positionGeometry) => vec3(v.x.mul(c).add(v.z.mul(s)), v.y, v.z.mul(c).sub(v.x.mul(s)))

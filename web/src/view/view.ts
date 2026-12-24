@@ -29,7 +29,7 @@ export function flightSeconds(from: View, to: View): number {
 /** Moves the view. Every part of it is a spring, so any flight can be cut short by another one or by a hand. */
 export class Pilot {
   /** true from the start of a flight until it arrives or a hand takes over */
-  private flying = false
+  flying = false
   private readonly lon: Spring
   private readonly lat: Spring
   private readonly u: Spring

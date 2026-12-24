@@ -1,5 +1,5 @@
 import { color, float, fog, mix, positionView, screenUV, smoothstep, uniform, vec2 } from 'three/tsl'
-import { Group, Raycaster, Vector2, Vector3, type PerspectiveCamera, type WebGPURenderer } from 'three/webgpu'
+import { Group, Matrix4, Raycaster, Vector2, Vector3, type PerspectiveCamera, type WebGPURenderer } from 'three/webgpu'
 import type { Library } from '../data/library'
 import { loadOrder, loadPop, NO_COUNTRY, rowOf, type Composition, type Direction, type Meta } from '../data/load'
 import { createLens, type Lens } from '../engine/lens'
@@ -15,6 +15,7 @@ import { Spring } from '../view/spring'
 import { apart, Pilot } from '../view/view'
 import { HOLE } from './allocate'
 import { Country, createPaints, lay, type Goods } from './country'
+import { seats, type Seats } from './pair'
 import { Flows, routes, type Busy } from './flows'
 import { direction as placeOf, globeTurn, R, RAISED_ALTITUDE, wave } from './globe'
 import { Ground, type Orders, type People } from './ground'
@@ -61,7 +62,7 @@ interface Trade {
 interface Loss { what: What; outcome: Outcome; gone: number | null; renewed: Uint8Array }
 
 /** A country drawn on its own. `rise` runs along the same line as the flight: 0.5 = up, 0.74 = landed. */
-interface Live { rig: Country; rise: Spring; leaving: boolean; xy: Float32Array; whole: Uint8Array; renewed: Uint8Array | null }
+interface Live { rig: Country; rise: Spring; leaving: boolean; xy: Float32Array; whole: Uint8Array; renewed: Uint8Array | null; seat: { x: Spring; z: Spring; amount: Spring } }
 
 /** `hole`: the goods are not there any more, `group` is what they were. `gone`: the empty land of the country that is switched off. */
 export type Hit =
@@ -115,6 +116,14 @@ export class World {
   /** While the page loads, everything throws a shadow, so that the card meets every program of the flight before it starts. */
   rehearsing = false
   private target: number | null = null
+  /** the country beside the chosen one */
+  private versus: number | null = null
+  private pair: Seats | null = null
+  /** 1 while two countries are compared, and how far the lens is shifted down for them */
+  private readonly paired = new Spring(0)
+  private readonly sunk = new Spring(0)
+  /** the place over the planet where the shared plate stands; it goes with the camera while that flies */
+  private plate = { lon: 0, lat: 0 }
   private telling = true
   /** 1 on the map, where a raised country leaves room for the words */
   private readonly lifted = new Spring(0)
@@ -129,7 +138,7 @@ export class World {
     this.home = this.index(HOME)!
     const at = kit.meta.countries[this.index(start.country) ?? this.home]!.slot!
     this.pilot = new Pilot({ lon: at.lon, lat: at.lat, u: 1, zoom: 1 })
-    this.rigs = [0, 1].map(() => new Country(kit.shapes.country, this.tile, this.paints))
+    this.rigs = [0, 1, 2].map(() => new Country(kit.shapes.country, this.tile, this.paints))
     this.globe.matrixAutoUpdate = false
     this.flows = new Flows(kit.shapes.country, matchMedia('(prefers-reduced-motion: reduce)').matches)
     this.globe.add(...this.rigs.map((r) => r.object), this.flows.object)
@@ -155,23 +164,27 @@ export class World {
   async show(state: State, atOnce = false, hurried = false): Promise<void> {
     const ticket = ++this.ticket
     const target = this.index(state.country)
+    const versus = target === null ? null : this.index(state.versus)
     const { library, reckoner } = this.kit
     this.swapGrid()
-    if (atOnce) this.steer(target, true)
-    else if (target !== this.target || this.telling) this.steer(target, false)
+    if (atOnce) this.steer(target, versus, true)
+    else if (target !== this.target || versus !== this.versus || this.telling) this.steer(target, versus, false)
     this.telling = false
     if (atOnce) this.lifted.set(1)
     else this.lifted.to(1, 1.2)
     this.flows.show(null)
     // Without its partners a country is still worth seeing, without its goods or its shape it is not.
     const { what } = state
-    const [comp, xy, partners, outcome] = await Promise.all([
-      library.comp(state.direction, state.year), target === null ? null : library.slots(state.country!),
-      target === null || what ? null : library.partners(state.country!).catch(() => null), what && reckoner.ask(what, state.spare / 100),
+    const [comp, xy, other, partners, outcome] = await Promise.all([
+      library.comp(state.direction, state.year), target === null ? null : library.slots(state.country!), versus === null ? null : library.slots(state.versus!),
+      target === null || versus !== null || what ? null : library.partners(state.country!).catch(() => null), what && reckoner.ask(what, state.spare / 100),
     ]).catch((err: unknown) => {
-      if (ticket === this.ticket && target !== null && !this.live.some((l) => l.rig.country === target && !l.leaving)) {
-        this.steer(null, false) // nothing would come up under the camera
-        this.choose(null, null, false)
+      const up = (country: number) => this.live.some((l) => l.rig.country === country && !l.leaving)
+      if (ticket === this.ticket && target !== null && !(up(target) && (versus === null || up(versus)))) {
+        // Nothing would come up under the camera, or there would be an empty seat.
+        const left = up(target) ? target : null
+        this.steer(left, null, false)
+        this.choose(left === null ? [] : [{ country: left, xy: null }], false)
       }
       throw err
     })
@@ -185,7 +198,7 @@ export class World {
       if (ticket !== this.ticket) return
       this.change(next, hurried, atOnce)
     } else if ((loss?.outcome ?? null) !== (this.trade.loss?.outcome ?? null)) this.change(pierced(this.trade, this.ground, loss), hurried, atOnce)
-    this.choose(target, xy, atOnce)
+    this.choose([{ country: target, xy }, { country: versus, xy: other }], atOnce)
     const mine = this.live.find((l) => l.rig.country === target)
     if (mine && partners) {
       const { meta } = this.kit
@@ -242,11 +255,12 @@ export class World {
     if (ticket !== this.ticket) return
     const rig = this.rigs[0]!
     this.flows.show(null)
-    const home: Live = { rig, xy, rise: new Spring(1), leaving: false, whole: new Uint8Array(), renewed: null }
+    const home: Live = { rig, xy, rise: new Spring(1), leaving: false, whole: new Uint8Array(), renewed: null, seat: seated(null) }
     this.live = [home]
     rig.take({ country: this.home, slot: meta.countries[this.home]!.slot!, xy }, this.goods(home, this.home))
     rig.refine(top, shape)
-    this.target = null
+    this.target = this.versus = this.pair = null
+    this.paired.set(0)
     this.telling = true
     this.lifted.set(0)
     this.pilot.hold(null)
@@ -270,7 +284,9 @@ export class World {
     this.dirty = true
     this.ends = null
     this.marks = null
-    if (this.target !== null && !this.telling && this.pilot.resting) this.pilot.set({ zoom: this.closeness(this.target) })
+    if (this.target === null || this.telling) return
+    this.sit(this.target, this.versus, 0)
+    if (this.pilot.resting) this.pilot.set({ zoom: this.fitting })
   }
 
   /** Asks for the next frame although nothing moves. */
@@ -283,9 +299,12 @@ export class World {
   /** Moves everything on; true when the picture has changed and has to be drawn. */
   step(now: number, dt: number): boolean {
     this.now = now
-    let moving = !this.pilot.resting || !this.lifted.resting
-    this.lifted.step(dt)
+    const seating = this.live.flatMap((l) => Object.values(l.seat))
+    const springs = [this.lifted, this.paired, this.sunk, ...seating]
+    let moving = !this.pilot.resting || springs.some((s) => !s.resting)
+    springs.forEach((s) => s.step(dt))
     this.pilot.step(dt)
+    if (this.pilot.flying) this.plate = this.pilot.view
     for (const l of this.live) {
       if (!l.rise.resting) moving = true
       l.rise.step(dt)
@@ -314,6 +333,7 @@ export class World {
 
   /** Pixels of a drag turn into degrees, so the ground stays under the finger. */
   drag(dx: number, dy: number): void {
+    if (this.pair) this.pilot.hold({ ...this.plate, reach: REACH }) // a hand may catch the camera on its way
     const [lon, lat] = this.degrees(dx, dy)
     this.pilot.drag(-lon, -lat)
   }
@@ -334,7 +354,7 @@ export class World {
 
   /** True when nothing is on its way: the camera has arrived and the chosen country has come up. */
   get still(): boolean {
-    return this.pilot.arrived && (this.target === null || this.live.some((l) => l.rig.country === this.target && !l.leaving && l.rise.value < 0.6))
+    return this.pilot.arrived && (this.target === null || [this.target, this.versus].every((c) => c === null || this.live.some((l) => l.rig.country === c && !l.leaving && l.rise.value < 0.6)))
   }
 
   /** What lies under a point of the window. */
@@ -343,15 +363,18 @@ export class World {
     const caster = new Raycaster()
     caster.setFromCamera(new Vector2((x / this.size[0]) * 2 - 1, 1 - (y / this.size[1]) * 2), this.camera)
     const ray = caster.ray.applyMatrix4(this.globe.matrix.clone().transpose())
-    const up = this.live.find((l) => !l.leaving && l.rise.value < 0.6)
-    if (up) {
-      const inside = ray.clone().applyMatrix4(up.rig.object.matrix.clone().transpose())
+    const all = this.live.filter((l) => !l.leaving && l.rise.value < 0.6)
+    for (const up of all) {
+      const { seat } = up
+      const apart = seat.amount.value > 0.5
+      const inside = ray.clone().applyMatrix4((apart ? this.plateTurn() : up.rig.object.matrix.clone()).transpose())
+      if (apart) inside.origin.sub(new Vector3(seat.x.value, 0, seat.z.value))
       const n = itemAt(inside, { items: up.rig.items, itemRadius: up.rig.itemRadius, height: R + RAISED_ALTITUDE })
-      if (n === null) return null
+      if (n === null) continue
       const group = up.rig.turnover.groupAt(n, this.now)
       return { kind: 'item', country: up.rig.country, group: group === HOLE ? up.whole[n]! : group, hole: group === HOLE }
     }
-    if (this.pilot.view.u < 0.75) return null
+    if (all.length || this.pilot.view.u < 0.75) return null
     const cell = this.picker.cell(ray)
     if (cell === null) return null
     const country = this.ground.cells.country[cell]!
@@ -364,8 +387,8 @@ export class World {
     const { lon, lat, u, zoom } = this.pilot.view
     if (this.telling) return 0
     const slot = this.target === null ? null : this.kit.meta.countries[this.target]!.slot!
-    const closer = slot && u < 0.75 ? zoom / this.closeness(this.target!) - 1 : zoom - 1
-    const aside = slot && u < 0.75 ? apart({ lon, lat }, slot) / REACH : 0
+    const closer = slot && u < 0.75 ? zoom / this.fitting - 1 : zoom - 1
+    const aside = slot && u < 0.75 ? apart({ lon, lat }, this.pair ? this.plate : slot) / REACH : 0
     return Math.min(1, Math.max(0, closer / 0.5, aside))
   }
 
@@ -472,8 +495,9 @@ export class World {
     return { list, land: Float32Array.from(land), cell }
   }
 
-  private closeness(country: number): number {
-    return closeUp(this.kit.meta.countries[country]!.slot!.box, this.camera.aspect)
+  /** Closeness of the camera at which everything that is raised fills its part of the screen. */
+  private get fitting(): number {
+    return this.pair?.zoom ?? (this.target === null ? 1 : closeUp(this.kit.meta.countries[this.target]!.slot!.box, this.camera.aspect))
   }
 
   private index(iso3: string | null): number | null {
@@ -509,40 +533,73 @@ export class World {
     this.globe.add(this.planet.object)
   }
 
-  private steer(target: number | null, atOnce: boolean): void {
+  private steer(target: number | null, versus: number | null, atOnce: boolean): void {
     this.target = target
+    this.versus = versus
+    this.sit(target, versus, atOnce ? 0 : 1.2)
     const slot = target === null ? null : this.kit.meta.countries[target]!.slot!
-    const to = slot ? { lon: slot.lon, lat: slot.lat, u: UP, zoom: this.closeness(target!) } : { u: 1, zoom: 1 }
+    const to = slot ? { lon: slot.lon, lat: slot.lat, u: UP, zoom: this.fitting } : { u: 1, zoom: 1 }
     if (atOnce) this.pilot.set(to)
     else this.seconds = this.pilot.fly(to)
+    this.plate = this.pilot.view
     if (slot) this.pilot.hold({ lon: slot.lon, lat: slot.lat, reach: REACH })
     else this.pilot.hold(null)
     this.dirty = true
   }
 
-  /** Lets the country before go down while the new one comes up; there are never more than two. */
-  private choose(target: number | null, xy: Float32Array | null, atOnce: boolean): void {
-    if (atOnce) this.live = this.live.filter((l) => l.rig.country === target)
+  /** Gives the countries that stay their seats: beside each other, or each over its own land. */
+  private sit(target: number | null, versus: number | null, seconds: number): void {
+    const { countries } = this.kit.meta
+    this.pair = target === null || versus === null ? null : seats(countries[target]!.slot!.box, countries[versus]!.slot!.box, this.camera.aspect)
+    const to = (s: Spring, v: number, at = seconds) => (at ? s.to(v, at) : s.set(v))
+    if (this.pair) to(this.sunk, this.pair.shift[1], this.paired.value ? seconds : 0)
+    to(this.paired, this.pair ? 1 : 0)
+    for (const { rig, leaving, seat } of this.live) {
+      if (leaving) continue
+      const goal = this.pair && (rig.country === target ? this.pair.first : rig.country === versus ? this.pair.second : null)
+      if (goal) {
+        to(seat.x, goal.x, seat.amount.value ? seconds : 0)
+        to(seat.z, goal.z, seat.amount.value ? seconds : 0)
+        to(seat.amount, 1)
+      } else if (!this.pair && rig.country === target) to(seat.amount, 0)
+    }
+  }
+
+  private plateTurn(): Matrix4 {
+    return globeTurn(this.plate.lon, this.plate.lat).transpose()
+  }
+
+  /** Lets the countries before go down while the new ones come up; one that leaves makes room for one that comes. */
+  private choose(wanted: readonly { country: number | null; xy: Float32Array | null }[], atOnce: boolean): void {
+    const asked = (l: Live) => wanted.some((w) => w.country === l.rig.country)
+    if (atOnce) this.live = this.live.filter(asked)
     for (const l of this.live)
-      if (l.rig.country !== target && !l.leaving) {
+      if (!asked(l) && !l.leaving) {
         l.leaving = true
         l.rig.focus = null
         l.rise.to(LANDED + 0.02, this.seconds * 0.8)
       }
-    if (target === null || !xy) return
-    let mine = this.live.find((l) => l.rig.country === target)
-    if (!mine) {
-      if (this.live.length > 1) {
-        const lowest = this.live.reduce((a, b) => (b.rise.value > a.rise.value ? b : a))
-        this.live = this.live.filter((l) => l !== lowest)
+    const most = this.pair ? 3 : 2
+    for (const { country, xy } of wanted) {
+      if (country === null) continue
+      let mine = this.live.find((l) => l.rig.country === country)
+      if (!mine && !xy) continue
+      if (!mine) {
+        const leaving = this.live.filter((l) => l.leaving)
+        if (this.live.length >= most && leaving.length) {
+          const lowest = leaving.reduce((a, b) => (b.rise.value > a.rise.value ? b : a))
+          this.live = this.live.filter((l) => l !== lowest)
+        }
+        const rig = this.rigs.find((r) => !this.live.some((l) => l.rig === r))!
+        const place = this.pair && (country === this.target ? this.pair.first : this.pair.second)
+        mine = { rig, xy: xy!, rise: new Spring(atOnce ? UP : LANDED), leaving: false, whole: new Uint8Array(), renewed: null, seat: seated(place) }
+        rig.take({ country, slot: this.kit.meta.countries[country]!.slot!, xy: xy! }, this.goods(mine, country))
+        this.live.push(mine)
       }
-      const rig = this.rigs.find((r) => !this.live.some((l) => l.rig === r))!
-      mine = { rig, xy, rise: new Spring(atOnce ? UP : LANDED), leaving: false, whole: new Uint8Array(), renewed: null }
-      rig.take({ country: target, slot: this.kit.meta.countries[target]!.slot!, xy }, this.goods(mine, target))
-      this.live.push(mine)
+      mine.leaving = false
+      mine.rise.to(UP, this.seconds)
     }
-    mine.leaving = false
-    mine.rise.to(UP, this.seconds)
+    this.sit(this.target, this.versus, atOnce ? 0 : this.seconds)
   }
 
   private async detail(group: number): Promise<void> {
@@ -575,6 +632,10 @@ export class World {
       s.shift[0] += 0.055 * room
       s.shift[1] -= 0.035 * room
     }
+    // Two countries take up the whole width.
+    const both = this.paired.value * (1 - Math.min(1, Math.max(0, (u - 0.5) / 0.35)))
+    s.shift[0] *= 1 - both
+    s.shift[1] += (this.sunk.value - s.shift[1]) * both
     return s
   }
 
@@ -602,7 +663,9 @@ export class World {
     this.planet.setWave(wave(u), centre)
     this.planet.setApart(this.live.map((l) => ({ country: l.rig.country, left: l.rig.left(l.rise.value) })))
     this.rigs.forEach((rig) => (rig.object.visible = this.live.some((l) => l.rig === rig)))
+    const plate = this.plateTurn()
     for (const l of this.live) {
+      l.rig.seat = { x: l.seat.x.value, z: l.seat.z.value, amount: l.seat.amount.value, plate }
       l.rig.update(l.rise.value, viewer, this.look.near, this.now, dt, this.telling ? undefined : { wave: wave(u), centre })
       for (const g of l.rig.wanted) if (!this.asked.has(g)) void this.detail(g)
     }
@@ -635,6 +698,9 @@ export class World {
     this.fogRange.value.set(reach - R * 0.62 + (1 - end) * 900, reach + R * 0.95 + (1 - end) * 900)
   }
 }
+
+/** A country that has just come has its seat already; `null` = over its own land. */
+const seated = (at: { x: number; z: number } | null): Live['seat'] => ({ x: new Spring(at?.x ?? 0), z: new Spring(at?.z ?? 0), amount: new Spring(at ? 1 : 0) })
 
 function trade(kit: Kit, ground: Ground, comp: Composition, direction: Direction, year: number, loss: Omit<Loss, 'renewed'> | null): Trade {
   const whole = ground.groups(comp, kit.orders, direction, year)

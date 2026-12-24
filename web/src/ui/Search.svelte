@@ -9,15 +9,16 @@
   let open = $state(false)
 </script>
 
-<button class="open" onclick={() => (open = true)}>Поиск страны</button>
+<button class="open" aria-label="Поиск страны" onclick={() => (open = true)}>Поиск<span class="more">&nbsp;страны</span></button>
 
 {#if open}
   <Picker
     title="Поиск страны" placeholder="Страна" empty={NO_SUCH} options={(query) => countryOptions(query, meta, biggest)}
-    choose={(country) => store.set({ mode: 'map', country })} close={() => (open = false)}
+    choose={(country) => store.set({ mode: 'map', country, versus: null })} close={() => (open = false)}
   />
 {/if}
 
 <style>
   .open { margin-left: auto; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.25em; }
+  @media (max-aspect-ratio: 1) { .more { display: none; } }
 </style>

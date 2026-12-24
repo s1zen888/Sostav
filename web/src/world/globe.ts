@@ -21,6 +21,16 @@ export function globeTurn(lon: number, lat: number): Matrix4 {
   return new Matrix4().makeBasis(east, up, south).transpose()
 }
 
+/** From one place over the planet to another: along the sphere, not through it. `t` = 0 … 1. */
+export function arc(a: Vector3, b: Vector3, t: number, out: Vector3): Vector3 {
+  const [la, lb] = [a.length(), b.length()]
+  const angle = Math.acos(Math.min(1, Math.max(-1, a.dot(b) / (la * lb))))
+  if (angle < 1e-3 || angle > Math.PI - 1e-3) return out.lerpVectors(a, b, t)
+  const far = (la + (lb - la) * t) / Math.sin(angle)
+  const [p, q] = [(Math.sin((1 - t) * angle) * far) / la, (Math.sin(t * angle) * far) / lb]
+  return out.set(a.x * p + b.x * q, a.y * p + b.y * q, a.z * p + b.z * q)
+}
+
 /** Place on the unturned planet: its axis is z, the prime meridian looks along x. */
 export function direction(lon: number, lat: number, out = new Vector3()): Vector3 {
   const [l, p] = [(lon * Math.PI) / 180, (lat * Math.PI) / 180]
