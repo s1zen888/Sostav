@@ -1,7 +1,7 @@
 import { loadComp, loadPartners, loadSlots, type Composition, type Direction, type Meta, type Partners } from './load'
 
 /** Keeps what has been loaded. A failed request is forgotten, so the next one tries again. */
-function remember<T>(load: (key: string) => Promise<T>): (key: string) => Promise<T> {
+export function remember<T>(load: (key: string) => Promise<T>): (key: string) => Promise<T> {
   const kept = new Map<string, Promise<T>>()
   return (key) => {
     let p = kept.get(key)

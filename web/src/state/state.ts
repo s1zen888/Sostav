@@ -1,5 +1,13 @@
 import type { Direction, Meta } from '../data/load'
 
+/** What the reader has taken out of the trade: a whole country, its trade with one other country, or one group of its goods. */
+export interface What {
+  who: string
+  /** ISO code of the other country; never together with a group */
+  with?: string
+  group?: string
+}
+
 /** Everything the reader has chosen; the view is made from this and from nothing else. */
 export interface State {
   mode: 'story' | 'map'
