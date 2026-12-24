@@ -82,7 +82,7 @@ test('the empty land says so and cannot be raised', async ({ page }) => {
 })
 
 test('the slider back and forth ends in the same picture', async ({ page }) => {
-  await open(page, 'x=CHN')
+  await open(page, 'x=CHN&q=3') // on a busy computer the page would lower the quality in between
   await page.addStyleTag({ content: '#ui{display:none}' })
   /** The picture as soon as it does not change any more. */
   const still = async () => {
