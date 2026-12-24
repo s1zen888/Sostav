@@ -93,9 +93,11 @@ export function along([a, b, c, d]: Way, t: number): Vector3 {
 }
 
 /** Shifts a label tries, the smallest first: lines outwards, and shares of its own width to the side. */
-const SLIDES = Array.from({ length: 11 }, (_, k) => 0.4 + k * 0.4)
-  .flatMap((away) => [0, 0.3, -0.3, 0.6, -0.6, 0.9, -0.9].map((aside) => ({ away, aside, over: false })))
-  .sort((a, b) => a.away + Math.abs(a.aside) * 2.5 - (b.away + Math.abs(b.aside) * 2.5))
+const slides = (steps: number) =>
+  Array.from({ length: steps }, (_, k) => 0.4 + k * 0.4)
+    .flatMap((away) => [0, 0.3, -0.3, 0.6, -0.6, 0.9, -0.9].map((aside) => ({ away, aside, over: false })))
+    .sort((a, b) => a.away + Math.abs(a.aside) * 2.5 - (b.away + Math.abs(b.aside) * 2.5))
+const NEAR = slides(11)
 
 /** Points x, y, x, y, … on the screen that the goods take up: those of the country, and those on their way. */
 export interface Busy { land: ArrayLike<number>; threads: ArrayLike<number> }
@@ -106,13 +108,14 @@ interface Box { left: number; top: number; right: number; bottom: number }
  * Finds a place for every label, the first ones choose first. A label starts beside the end of its route and may slide
  * further out until it covers nothing: neither other labels, nor the `taken` boxes, nor the `busy` points with `clear`
  * pixels around them. The three main partners may stand over a thread of flying goods if there is no other place; a label
- * that finds none is left out.
+ * that finds none is left out. `reach` is how many steps out it may go.
  */
 export function labels(
   wanted: readonly { x: number; y: number; width: number; out: readonly [number, number] }[],
-  line: number, free: Box, taken: readonly Box[], busy: Busy, clear: number,
+  line: number, free: Box, taken: readonly Box[], busy: Busy, clear: number, reach?: number,
 ): ({ x: number; y: number } | null)[] {
   const boxes = [...taken]
+  const SLIDES = reach ? slides(reach) : NEAR
   const covers = (b: Box, points: ArrayLike<number>) => {
     for (let n = 0; n < points.length; n += 2)
       if (points[n]! > b.left - clear && points[n]! < b.right + clear && points[n + 1]! > b.top - clear && points[n + 1]! < b.bottom + clear) return true

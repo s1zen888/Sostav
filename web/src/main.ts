@@ -12,7 +12,7 @@ import { gestures } from './view/gestures'
 import { Reckoner } from './what/reckoner'
 import { damp, ease } from './world/motion'
 import App from './ui/App.svelte'
-import { HOME, World, type Ends, type Hit } from './world/world'
+import { HOME, World, type Ends, type Hit, type Marks } from './world/world'
 
 const root = document.documentElement
 const holder = document.querySelector<HTMLElement>('#stage')!
@@ -73,6 +73,8 @@ const crowded = writable(0)
 const trouble = writable(false)
 /** Where the partners of the raised country get their names. */
 const ends = writable<Ends | null>(null)
+/** Where the numbers of the countries hurt by a loss stand. */
+const marks = writable<Marks | null>(null)
 
 async function choice(): Promise<Known> {
   const meta = await loadMeta()
@@ -80,7 +82,7 @@ async function choice(): Promise<Known> {
   follow(store, meta, window)
   const library = new Library(meta)
   const reckoner = new Reckoner(meta)
-  mount(App, { target: document.querySelector('#ui')!, props: { meta, store, library, hit, crowded, ends, trouble } })
+  mount(App, { target: document.querySelector('#ui')!, props: { meta, store, library, reckoner, hit, crowded, ends, marks, trouble } })
   return { meta, store, library, reckoner }
 }
 
@@ -353,6 +355,7 @@ async function boot(life: AbortController): Promise<void> {
       point()
       crowded.set(world.crowded)
       ends.set(world.ends)
+      marks.set(world.marks)
     }
     const measured = moved && ++moving % 6 === 0
     stale = false

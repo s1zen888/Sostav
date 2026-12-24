@@ -2,7 +2,7 @@
   import { untrack } from 'svelte'
   import { fitName } from './words'
 
-  let { text }: { text: string } = $props()
+  let { text, small = false }: { text: string; small?: boolean } = $props()
   let width = $state(0)
   let height = $state(innerHeight)
   let font = $state(false)
@@ -18,7 +18,7 @@
   const tall = $derived(width > 0 && height > innerWidth)
   const fit = (words: string) => {
     void font
-    return fitName(words, measure, { width: Math.max(1, width) * 0.98, height: height * (tall ? 0.13 : 0.34), largest: height * (tall ? 0.1 : 0.21) })
+    return fitName(words, measure, { width: Math.max(1, width) * 0.98, height: height * (tall ? 0.13 : small ? 0.19 : 0.34), largest: height * (tall ? 0.1 : small ? 0.15 : 0.21) })
   }
 
   // Words slide behind an edge, as the headline of the story does. The one before leaves first, and a name that has

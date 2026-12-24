@@ -12,6 +12,8 @@
 }
 :root {
   --water: #0e5a5e;
+  /* Only for what is lost in "what if". */
+  --signal: #ffd23f;
   --big: clamp(4.5rem, min(13.6vw, 24.2vh), 18rem);
   color-scheme: dark;
 }

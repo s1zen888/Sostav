@@ -84,12 +84,17 @@ test('the empty land says so and cannot be raised', async ({ page }) => {
 test('the slider back and forth ends in the same picture', async ({ page }) => {
   await open(page, 'x=CHN')
   await page.addStyleTag({ content: '#ui{display:none}' })
+  /** The picture as soon as it does not change any more. */
   const still = async () => {
     await rest(page, true)
-    await page.waitForTimeout(600)
-    return (await page.screenshot()).toString('base64')
+    for (let last = '', k = 0; k < 12; k++) {
+      await page.waitForTimeout(400)
+      const now = (await page.screenshot()).toString('base64')
+      if (now === last) return now
+      last = now
+    }
+    throw new Error('the picture never came to rest')
   }
-  await page.waitForTimeout(900) // the stage comes in softly
   const before = await still()
   for (const spare of [50, 0, 30, 10]) {
     await set(page, { spare })

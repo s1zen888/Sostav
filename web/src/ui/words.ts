@@ -1,4 +1,7 @@
-import type { Country, Direction, Meta, Partner } from '../data/load'
+import type { Composition, Country, Direction, Meta, Partner } from '../data/load'
+import type { What } from '../state/state'
+import type { Outcome } from '../what/reckon'
+import { missing } from '../what/results'
 
 const NBSP = '\u00a0'
 const number = (x: number, digits: number) => x.toLocaleString('ru-RU', { maximumFractionDigits: digits }).replace(/\s/g, NBSP)
@@ -54,6 +57,42 @@ export function find(query: string, countries: readonly Country[]): Country[] {
     .filter((x) => x.r < Infinity)
     .sort((a, b) => a.r - b.r || nameOf(a.c).localeCompare(nameOf(b.c), 'ru'))
     .map((x) => x.c)
+}
+
+export const NO_SUCH = 'Такой страны нет. Проверьте название.'
+const ROOM = 8
+
+/** Countries for a list to choose from; with nothing typed, the largest traders. */
+export function countryOptions(query: string, meta: Meta, biggest: Composition | null): { id: string; label: string }[] {
+  const sum = (n: number) => biggest?.of(n).reduce((a, b) => a + b, 0) ?? 0
+  const found = query ? find(query, meta.countries) : biggest ? meta.countries.map((c, n) => ({ c, v: c.slot ? sum(n) : 0 })).sort((a, b) => b.v - a.v).map((x) => x.c) : []
+  return found.slice(0, ROOM).map((c) => ({ id: c.iso3, label: nameOf(c) }))
+}
+
+export function groupOptions(query: string, meta: Meta): { id: string; label: string }[] {
+  const q = plain(query)
+  return meta.groups.filter((g) => [g.ru, g.en].some((n) => ` ${plain(n)}`.includes(` ${q}`))).map((g) => ({ id: g.id, label: g.ru }))
+}
+
+/** The question as a headline. The names stay as they are: 221 of them have no other form here. */
+export function titleOf(what: What, meta: Meta): string {
+  const name = (iso3: string) => nameOf(meta.countries.find((c) => c.iso3 === iso3 && c.slot)!)
+  if (what.with) return `Минус торговля ${name(what.who)} — ${name(what.with)}`
+  return what.group ? `Минус ${name(what.who)}: ${lower(meta.groups.find((g) => g.id === what.group)!.ru)}` : `Минус ${name(what.who)}`
+}
+
+/** What always stands beside an answer. */
+export const caution = (spare: number): string =>
+  `Это первый удар, а не прогноз. Цены, запасы, новые поставщики и политика не учтены. Замена в${NBSP}${spare}% — допущение.`
+
+/** What one country feels: what does not arrive, what of it cannot be replaced, which goods these are, which buyers it loses. */
+export function lossOf(outcome: Outcome, who: number, meta: Meta): { lost: string; short: string; goods: string; market: string } {
+  const goods = missing(outcome, who, 3).map(({ group, part }) => `${lower(meta.groups[group]!.ru)}, ${share(part)}`)
+  const market = outcome.market[who]!
+  return {
+    lost: share(outcome.lost[who]!), short: share(outcome.short[who]!),
+    goods: goods.length ? `Не хватит: ${goods.join('; ')}` : '', market: market >= 0.0005 ? share(market) : '',
+  }
 }
 
 export const list = (names: readonly string[]): string => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} и ${names.at(-1)}`)

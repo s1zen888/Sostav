@@ -1,7 +1,10 @@
 import { readFileSync } from 'node:fs'
 import { expect, test } from 'vitest'
 import type { Meta } from '../src/data/load'
-import { facts, find, fitName, list, mainGood, money, nameOf, share } from '../src/ui/words'
+import { caution, countryOptions, facts, find, fitName, groupOptions, list, lossOf, mainGood, money, nameOf, share, titleOf } from '../src/ui/words'
+import { GROUPS, reckon, type Outcome } from '../src/what/reckon'
+import { hurt, unsold } from '../src/what/results'
+import { parseSlice, parseTotals } from '../src/what/slices'
 
 const meta = JSON.parse(readFileSync('public/data/meta.json', 'utf8')) as Meta
 const by = (iso3: string) => meta.countries.find((c) => c.iso3 === iso3 && c.slot)!
@@ -73,4 +76,57 @@ test('long names take two lines and never leave their box', () => {
   expect(fitName('Что продают страны', measure, { width: 900, height: 300, largest: 200 }).lines).toEqual(['Что продают', 'страны'])
   expect(fitName('Чили', measure, box)).toEqual({ lines: ['Чили'], size: 200 })
   expect(fitName('Центральноафриканская Республика', measure, box).lines).toHaveLength(2)
+})
+
+// ---- "what if"
+
+const without = (iso3: string): Outcome => {
+  const file = (name: string) => new Uint8Array(readFileSync(`public/data/what/${name}.bin`)).buffer as ArrayBuffer
+  return reckon(parseTotals(file('totals'), meta.traders), [{ seller: parseSlice(file(iso3), meta.traders), to: null, group: null }], meta.countries.indexOf(by(iso3)), 0.1)
+}
+
+test('the question is the headline', () => {
+  expect(titleOf({ who: 'CHN' }, meta)).toBe('Минус Китай')
+  expect(titleOf({ who: 'CHN', group: 'electronics' }, meta)).toBe('Минус Китай: электроника')
+  expect(titleOf({ who: 'CHN', with: 'USA' }, meta)).toBe('Минус торговля Китай — США')
+})
+
+test('the lists hold ten large countries, and not the one that is gone', () => {
+  for (const iso3 of ['CHN', 'USA', 'AUS']) {
+    const o = without(iso3)
+    const list = hurt(o, meta, 10)
+    expect(list).toHaveLength(10)
+    for (const { who } of [...list, ...unsold(o, meta, 10)]) {
+      expect(meta.countries[who]!.pop).toBeGreaterThanOrEqual(1e6)
+      expect(meta.countries[who]!.iso3).not.toBe(iso3)
+    }
+    expect(list.map((h) => h.short)).toEqual(list.map((h) => h.short).toSorted((a, b) => b - a))
+  }
+  const o = without('USA')
+  const canada = hurt(o, meta, 10).find((h) => meta.countries[h.who]!.iso3 === 'CAN')!
+  expect(meta.groups[canada.group]!.id).toBe('transport')
+  expect(o.shortBy[canada.who * GROUPS + canada.group]).toBeGreaterThan(0)
+  expect(meta.countries[unsold(o, meta, 1)[0]!.who]!.iso3).toBe('HTI')
+})
+
+test('what one country feels', () => {
+  const o = without('CHN')
+  const loss = lossOf(o, meta.countries.indexOf(by('KAZ')), meta)
+  expect(loss.lost).toBe('25,4%')
+  expect(loss.short).toBe('20,7%')
+  expect(loss.goods).toMatch(/^Не хватит: [а-я][^;]+, \d+(,\d)?%; .+; /)
+  expect(lossOf(o, meta.countries.indexOf(by('CHN')), meta)).toEqual({ lost: '0%', short: '0%', goods: '', market: '' })
+})
+
+test('the caution names the share that is assumed', () => {
+  expect(plain(caution(25))).toBe('Это первый удар, а не прогноз. Цены, запасы, новые поставщики и политика не учтены. Замена в 25% — допущение.')
+})
+
+test('goods are found by the beginning of any word', () => {
+  expect(groupOptions('эл', meta).map((o) => o.id)).toEqual(['electronics'])
+  expect(groupOptions('топл', meta).map((o) => o.id)).toEqual(['oil'])
+  expect(groupOptions('', meta)).toHaveLength(22)
+  expect(groupOptions('жжж', meta)).toEqual([])
+  expect(countryOptions('кит', meta, null)[0]).toEqual({ id: 'CHN', label: 'Китай' })
+  expect(countryOptions('', meta, null)).toEqual([])
 })

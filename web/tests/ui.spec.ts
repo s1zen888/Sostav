@@ -331,3 +331,143 @@ test('the words under the name give way softly, they do not vanish at once', asy
   expect(seen.at(-1)).toEqual({ old: 0, fresh: 1 })
   await expect(page.locator('.words')).toHaveCount(1)
 })
+
+// ---- "what if"
+
+const signal = 'rgb(255, 210, 63)'
+const heading = (page: Page, name: string) => page.getByRole('heading', { name, exact: true })
+
+test('from the keyboard alone to a question about one kind of goods', async ({ page }) => {
+  await open(page, 'y=2010')
+  await page.getByRole('button', { name: 'Что если…' }).press('Enter')
+  await expect(page.getByRole('combobox')).toBeFocused()
+  await expect(page.getByRole('option')).toHaveCount(8)
+  await page.keyboard.type('кит')
+  await page.keyboard.press('Enter')
+  await expect(heading(page, 'Минус Китай')).toBeVisible()
+  await expect(about(page).getByRole('listitem')).toHaveCount(10)
+  await page.getByRole('group', { name: 'Условие' }).getByRole('button', { name: 'любой' }).press('Enter')
+  await page.keyboard.type('элек')
+  await page.keyboard.press('Enter')
+  await expect(heading(page, 'Минус Китай: электроника')).toBeVisible()
+  expect(param(page, 'x')).toBe('CHN.electronics')
+  // A partner takes the place of the goods.
+  await page.getByRole('group', { name: 'Условие' }).getByRole('button', { name: 'со всеми' }).click()
+  await page.keyboard.type('сша')
+  await page.keyboard.press('Enter')
+  await expect(heading(page, 'Минус торговля Китай — США')).toBeVisible()
+  await expect(about(page).getByRole('listitem')).toHaveCount(2)
+  await page.getByRole('button', { name: 'Закрыть' }).click()
+  await expect(heading(page, 'Что покупают страны')).toBeVisible()
+  expect(param(page, 'x')).toBeNull()
+})
+
+test('a chosen country is the one the question is about', async ({ page }) => {
+  await open(page, 'c=DEU')
+  await page.getByRole('button', { name: 'Что если…' }).click()
+  await expect(heading(page, 'Минус Германия')).toBeVisible()
+  expect(param(page, 'c')).toBeNull()
+})
+
+test('the slider changes the numbers, the link and the caution', async ({ page }) => {
+  await open(page, 'x=CHN')
+  const first = about(page).getByRole('listitem').first()
+  await expect(first).toContainText('КНДР')
+  const slider = page.getByRole('slider', { name: /Замена от других/ })
+  const lead = page.locator('.about .lead')
+  const before = await lead.textContent()
+  await expect(about(page)).toContainText(/Замена в\s10% — допущение/)
+  await slider.press('End')
+  await expect(about(page)).toContainText(/Замена в\s50% — допущение/)
+  await expect.poll(() => lead.textContent()).not.toBe(before)
+  await expect.poll(() => param(page, 'r')).toBe('50')
+  await expect(about(page)).toContainText('Это первый удар, а не прогноз')
+})
+
+test('a name in the list leads to that country, and the caution stays', async ({ page }) => {
+  await open(page, 'x=CHN')
+  await page.getByRole('button', { name: 'Кто потеряет покупателя' }).click()
+  await about(page).getByRole('listitem').getByRole('button', { name: 'Монголия' }).click()
+  await expect(heading(page, 'Монголия')).toBeVisible()
+  await expect(about(page)).toContainText(/Не доедет \d+(,\d)?% покупок, нечем заменить \d+(,\d)?%/)
+  await expect(about(page)).toContainText('Потеряет покупателя, который брал 92')
+  await expect(about(page)).toContainText('Это первый удар, а не прогноз')
+  await page.waitForTimeout(3000)
+  await page.mouse.move(1280 * 0.7, 330)
+  await expect(about(page)).toContainText(/из 1000 предметов/)
+})
+
+test('a slice that did not load leaves the map as it was', async ({ page }) => {
+  await open(page, 'y=2024&d=buys')
+  await page.route('**/data/what/CHN.bin', (r) => r.abort())
+  const before = await page.evaluate(() => (window.sostav.world as unknown as { planet: { turnover: { to: Uint8Array } } }).planet.turnover.to.join())
+  await page.evaluate(() => window.sostav.store.set({ what: { who: 'CHN' } }))
+  await expect(about(page)).toContainText('Данные не загрузились')
+  await expect(heading(page, 'Что покупают страны')).toBeVisible()
+  expect(await page.evaluate(() => (window.sostav.world as unknown as { planet: { turnover: { to: Uint8Array } } }).planet.turnover.to.join())).toBe(before)
+  await page.unroute('**/data/what/CHN.bin')
+  await page.getByRole('button', { name: 'Повторить' }).click()
+  await expect(heading(page, 'Минус Китай')).toBeVisible()
+  await expect(about(page)).not.toContainText('Данные не загрузились')
+})
+
+test('the colour of a loss is nowhere else', async ({ page }) => {
+  const coloured = () => page.evaluate((c) => [...document.querySelectorAll('#ui *')].filter((e) => getComputedStyle(e).color === c && e.textContent).map((e) => e.textContent!), signal)
+  await open(page, 'c=UZB')
+  expect(await coloured()).toEqual([])
+  await page.evaluate(() => window.sostav.store.set({ what: { who: 'CHN' } }))
+  await expect(page.locator('.about b').first()).toBeVisible()
+  await page.getByRole('button', { name: 'Вся планета' }).click()
+  await expect(page.locator('.marks b').first()).toBeVisible({ timeout: 9000 })
+  const texts = await coloured()
+  expect(texts.length).toBeGreaterThan(12)
+  for (const t of texts) expect(t).toMatch(/\d.*(%|\$)$/) // figures only
+})
+
+for (const [width, height] of [[1280, 720], [1920, 1080], [390, 844]] as const)
+  test(`the answer has room on ${width}×${height}`, async ({ page }) => {
+    await page.setViewportSize({ width, height })
+    for (const query of ['x=CHN', 'x=ARE-COD', 'x=PNG.chemicals', 'x=CHN&c=KAZ']) {
+      await open(page, query)
+      await expect(page.locator('.caution')).toBeVisible()
+      const [name, words, row] = await Promise.all(['.about h2', '.about', '.ui footer'].map(async (s) => (await page.locator(s).boundingBox())!))
+      const header = (await page.locator('.ui header').boundingBox())!
+      expect(words!.y + words!.height, `${query}: the words end above the row`).toBeLessThanOrEqual(row!.y)
+      expect(name!.y, `${query}: the headline begins below the header`).toBeGreaterThanOrEqual(header.y + header.height - 2)
+      expect(row!.y + row!.height, `${query}: the row is on the screen`).toBeLessThanOrEqual(height)
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+    }
+  })
+
+test('white and yellow can be read on the water', async ({ page }) => {
+  for (const [width, height] of [[1280, 720], [390, 844]] as const) {
+    await page.setViewportSize({ width, height })
+    await open(page, 'x=CHN')
+    await expect(page.locator('.marks b').first()).toBeVisible({ timeout: 9000 })
+    await page.waitForTimeout(1500) // the stage has come in and the first headline has gone
+    const boxes = await page.evaluate(() => [...document.querySelectorAll('.about b, .about .caution, .about li button, .ask span')].flatMap((e) => {
+      const { x, y, width, height } = e.getBoundingClientRect()
+      return width ? [{ x, y, width, height, color: getComputedStyle(e).color, text: e.textContent! }] : []
+    }))
+    await page.addStyleTag({ content: '.ui * { color: transparent !important }' })
+    const picture = (await page.screenshot()).toString('base64')
+    const worst = await page.evaluate(async ([picture, boxes]) => {
+      const image = await createImageBitmap(await (await fetch(`data:image/png;base64,${picture}`)).blob())
+      const pen = new OffscreenCanvas(image.width, image.height).getContext('2d')!
+      pen.drawImage(image, 0, 0)
+      const light = (rgb: ArrayLike<number>) => [0.2126, 0.7152, 0.0722].reduce((sum, w, k) => {
+        const c = rgb[k]! / 255
+        return sum + w * (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
+      }, 0)
+      return boxes.map(({ x, y, width, height, color, text }) => {
+        const { data } = pen.getImageData(x, y, width, height)
+        const words = light(color.match(/\d+/g)!.map(Number))
+        const behind = Array.from({ length: data.length / 4 }, (_, n) => light(data.subarray(n * 4))).sort((a, b) => a - b)
+        const at = behind[Math.floor(behind.length * 0.95)]!
+        return { text, ratio: (Math.max(words, at) + 0.05) / (Math.min(words, at) + 0.05) }
+      })
+    }, [picture, boxes] as const)
+    expect(worst.length).toBeGreaterThan(8)
+    for (const { text, ratio } of worst) expect(ratio, `${width}: ${text}`).toBeGreaterThanOrEqual(4.5)
+  }
+})

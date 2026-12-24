@@ -113,3 +113,11 @@ test('the three main partners are named even over the goods that fly by, but nev
   expect(labels(wanted, 20, free, [], { land: [], threads: everywhere }, 5).map((p) => p !== null)).toEqual([true, true, true, false, false])
   expect(labels(wanted, 20, free, [], { land: everywhere, threads: [] }, 5).every((p) => p === null)).toBe(true)
 })
+
+test('a label may be allowed to go further out', () => {
+  const end = [{ x: 500, y: 500, width: 80, out: [0, 1] as const }]
+  const free = { left: 0, right: 1000, top: 0, bottom: 1000 }
+  const land = Array.from({ length: 200 * 40 }, (_, n) => [400 + (n % 200), 400 + Math.floor(n / 200) * 5]).flat() // down to y = 600
+  expect(labels(end, 20, free, [], { land, threads: [] }, 4)).toEqual([null])
+  expect(labels(end, 20, free, [], { land, threads: [] }, 4, 20)[0]!.y).toBeGreaterThan(600)
+})

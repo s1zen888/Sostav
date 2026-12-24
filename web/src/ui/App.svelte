@@ -3,17 +3,23 @@
   import { fade } from 'svelte/transition'
   import type { Library } from '../data/library'
   import { DISPUTED, NO_DATA, rowOf, type Composition, type Meta, type Partner } from '../data/load'
-  import { START, type State, type Store } from '../state/state'
-  import type { Ends, Hit } from '../world/world'
+  import { START, type State, type Store, type What as Question } from '../state/state'
+  import { GROUPS, type Outcome } from '../what/reckon'
+  import type { Reckoner } from '../what/reckoner'
+  import type { Ends, Hit, Marks as Places } from '../world/world'
+  import Ask from './Ask.svelte'
   import Controls from './Controls.svelte'
   import Hover from './Hover.svelte'
+  import Marks from './Marks.svelte'
   import Name from './Name.svelte'
+  import Picker from './Picker.svelte'
   import Routes from './Routes.svelte'
   import Search from './Search.svelte'
+  import What from './What.svelte'
   import Years from './Years.svelte'
-  import { facts, mainGood, money, nameOf, share, type Facts } from './words'
+  import { caution, countryOptions, facts, lossOf, mainGood, money, nameOf, NO_SUCH, share, titleOf, type Facts } from './words'
 
-  let { meta, store, library, hit, crowded, ends, trouble }: { meta: Meta; store: Store; library: Library; hit: Readable<Hit | null>; crowded: Readable<number>; ends: Readable<Ends | null>; trouble: Readable<boolean> } = $props()
+  let { meta, store, library, reckoner, hit, crowded, ends, marks, trouble }: { meta: Meta; store: Store; library: Library; reckoner: Reckoner; marks: Readable<Places | null>; hit: Readable<Hit | null>; crowded: Readable<number>; ends: Readable<Ends | null>; trouble: Readable<boolean> } = $props()
 
   // svelte-ignore state_referenced_locally
   let s: State = $state.raw(store.get())
@@ -40,6 +46,33 @@
     return () => (current = false)
   })
 
+  /** The last question that has been answered. Until the next answer comes, words and planet stay with the one before. */
+  let answered: { what: Question; spare: number; outcome: Outcome } | null = $state.raw(null)
+  let unanswered = $state(false)
+  $effect(() => {
+    const { what, spare } = s
+    void attempt
+    unanswered = false
+    if (!what) {
+      answered = null
+      return
+    }
+    let current = true
+    reckoner.ask(what, spare / 100).then(
+      (outcome) => current && outcome && (answered = { what, spare, outcome }),
+      () => current && (unanswered = true),
+    )
+    return () => (current = false)
+  })
+  let asking = $state(false)
+  /** on a phone the list of an answer shows three countries, or all of them over the planet */
+  let whole = $state(false)
+  $effect(() => {
+    void s.what
+    whole = false
+  })
+  const biggest = $derived.by(() => loaded?.comp ?? null)
+
   function again() {
     attempt++
     store.again()
@@ -58,10 +91,13 @@
     return meta.groups.map((_, g) => meta.countries.slice(0, meta.traders).reduce((sum, _c, n) => sum + comp.of(n)[g]!, 0))
   })
 
+  const gone = $derived($hit?.kind === 'gone' && chosen === null ? $hit.country : null)
   const name = $derived.by(() => {
+    if (gone !== null) return nameOf(meta.countries[gone]!)
     if (chosen !== null) return nameOf(meta.countries[chosen]!)
     if (under?.status === DISPUTED) return 'Спорная территория'
     if (under?.country != null) return nameOf(meta.countries[under.country]!)
+    if (answered) return titleOf(answered.what, meta)
     return s.direction === 'sells' ? 'Что продают страны' : 'Что покупают страны'
   })
 
@@ -81,12 +117,15 @@
       note: '',
     }
   })
-  const pointed = $derived($hit?.kind === 'item' && chosen !== null && values ? { good: meta.groups[$hit.group]!.ru, part: values[$hit.group]! / values.reduce((a, b) => a + b, 0) } : null)
+  /** The country the words are about, if there is one, and what it loses. */
+  const about = $derived(chosen ?? (under?.status === 0 ? under.country : null))
+  const loss = $derived.by(() => answered && about !== null && about < meta.traders ? lossOf(answered.outcome, about, meta) : null)
+  const pointed = $derived.by(() => $hit?.kind === 'item' && chosen !== null && values ? { good: meta.groups[$hit.group]!.ru, part: values[$hit.group]! / values.reduce((a, b) => a + b, 0), short: answered?.outcome.shortBy[chosen * GROUPS + $hit.group] ?? 0 } : null)
   /** Another subject comes in softly; the same one in another year only changes its numbers. */
-  const topic = $derived.by(() => (pointed ? pointed.good : `${chosen ?? under?.country ?? under?.status ?? ''} ${loaded?.state.direction ?? ''}`))
+  const topic = $derived.by(() => (pointed ? pointed.good : `${gone ?? ''} ${answered ? titleOf(answered.what, meta) : ''} ${chosen ?? under?.country ?? under?.status ?? ''} ${loaded?.state.direction ?? ''}`))
 </script>
 
-<div class={['ui', s.mode]} style:--crowded={$crowded}>
+<div class={['ui', s.mode, answered && chosen === null && 'asked', whole && 'whole']} style:--crowded={$crowded}>
   <header>
     <button class="brand" onclick={() => (s.mode === 'story' ? scrollTo({ top: 0, behavior: 'smooth' }) : store.set({ ...START }))}>Состав</button>
     {#if s.mode === 'story'}
@@ -95,36 +134,57 @@
     {#if chosen !== null}
       <button class="quiet" onclick={() => store.set({ country: null })}>Вся планета</button>
     {/if}
-    <Search {meta} {store} biggest={loaded?.comp ?? null} />
+    <Search {meta} {store} {biggest} />
   </header>
 
   {#if s.mode === 'map'}
     {#if $crowded < 0.12}<Routes {meta} {ends} choose={(country) => store.set({ country })} />{/if}
+    {#if answered && chosen === null && !whole && $crowded < 0.12}<Marks {meta} {marks} choose={(country) => store.set({ country })} />{/if}
     <section class="about" aria-live="polite">
-      <Name text={name} />
+      <Name text={name} small={!!answered && chosen === null} />
       <div class="facts">
         {#key topic}
           <div class="words" out:fade={{ duration: 130 }}>
             {#if pointed}
               <Hover {...pointed} />
+            {:else if gone !== null}
+              <p class="sum">В этом условии ни с кем не торгует</p>
+            {:else if answered && loss}
+              <p class="sum">Не доедет <b>{loss.lost}</b> покупок, нечем заменить <b>{loss.short}</b></p>
+              {#if loss.goods}<p>{loss.goods}</p>{/if}
+              {#if loss.market}<p>Потеряет покупателя, который брал <b>{loss.market}</b> экспорта</p>{/if}
+            {:else if answered && !under}
+              <What {meta} outcome={answered.outcome} named={!answered.what.group} bind:whole choose={(country) => store.set({ country })} />
             {:else if lines}
               <p class="sum">{lines.sum}</p>
               {#if lines.goods}<p>{lines.goods}</p>{/if}
               {#if lines.partners}<p>{lines.partners}</p>{/if}
               {#if lines.note}<p>{lines.note}</p>{/if}
-              <p class="source">BACI, редакция HS92, в ценах {loaded?.state.year ?? s.year} года</p>
+              {#if !answered}<p class="source">BACI, редакция HS92, в ценах {loaded?.state.year ?? s.year} года</p>{/if}
             {/if}
           </div>
         {/key}
       </div>
-      {#if failed || $trouble}
+      {#if answered}<p class="source caution">{caution(answered.spare)} BACI, редакция HS92, в ценах 2024 года</p>{/if}
+      {#if failed || unanswered || $trouble}
         <p class="trouble">Данные не загрузились. Проверьте интернет. <button onclick={again}>Повторить</button></p>
       {/if}
     </section>
     <footer>
-      <Controls direction={s.direction} choose={(direction) => store.set({ direction })} />
-      <Years {meta} {library} year={s.year} direction={s.direction} choose={(year) => store.set({ year })} />
+      {#if s.what}
+        <Ask {meta} {store} what={s.what} spare={s.spare} {biggest} />
+      {:else}
+        <Controls direction={s.direction} choose={(direction) => store.set({ direction })} />
+        <Years {meta} {library} year={s.year} direction={s.direction} choose={(year) => store.set({ year })} />
+        <button class="whatif" onclick={() => (s.country ? store.set({ what: { who: s.country } }) : (asking = true))}>Что если…</button>
+      {/if}
     </footer>
+    {#if asking}
+      <Picker
+        title="Какую страну отключить" placeholder="Кого отключить" empty={NO_SUCH} options={(query) => countryOptions(query, meta, biggest)}
+        choose={(who) => store.set({ what: { who } })} close={() => (asking = false)}
+      />
+    {/if}
   {/if}
 </div>
 
@@ -154,14 +214,21 @@
   .about .trouble { margin-top: 0.9em; }
   .about .trouble button { text-decoration: underline; text-underline-offset: 0.2em; }
   .about .source { margin-top: 0.9em; font-size: 0.8em; }
+  .about b { color: var(--signal); font-weight: 600; }
+  /* The list of an answer needs more room, so its headline stands higher. */
+  .asked .about { top: 27%; }
+  .asked .about .source { margin-top: 0.4em; }
+  .whatif { flex: none; font: 600 1.9em / 1.5 'Sofia Sans Extra Condensed', sans-serif; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.18em; }
   footer { position: absolute; inset: auto var(--side) 3.2vh; display: flex; gap: 3.5vw; align-items: end; }
   @media (max-aspect-ratio: 1) {
     .ui { --side: 5vw; font-size: clamp(1rem, 4.2vw, 1.6rem); }
     .map::before { opacity: 1; background: linear-gradient(180deg, rgb(8 74 78 / 0.94) 0 calc(16% + 20% * var(--crowded)), transparent calc(30% + 22% * var(--crowded))), linear-gradient(0deg, rgb(8 74 78 / 0.94) 0 14%, transparent 24%); }
     header { gap: 1.2em; }
-    .about { top: 8.5vh; width: auto; right: var(--side); }
+    .about, .asked .about { top: 8.5vh; width: auto; right: var(--side); }
+    .asked.whole::before { opacity: 1; background: linear-gradient(180deg, rgb(8 74 78 / 0.94) 0 66%, transparent 76%), linear-gradient(0deg, rgb(8 74 78 / 0.94) 0 18%, transparent 24%); }
     .about > :global(h2) { position: static; }
     .about .sum { font-size: 1.6em; }
+    .whatif { position: absolute; right: 0; top: 0; }
     footer { flex-direction: column; align-items: stretch; gap: 1.2vh; }
   }
 </style>
