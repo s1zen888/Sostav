@@ -23,12 +23,11 @@ export interface PlanetCell {
 
 const uWave = uniform(0)
 
-function place(m: MeshStandardNodeMaterial, axis: Vector3, tile: boolean): void {
+function place(m: MeshStandardNodeMaterial, tile: boolean): void {
   const place = attribute<'vec4'>('aPlace', 'vec4') // direction, thickness
   const dir = place.xyz
   const cell = attribute<'vec4'>('aCell', 'vec4') // turn, radius, lift, far
-  const north = vec3(axis.x, axis.y, axis.z)
-  const east = normalize(cross(north, dir))
+  const east = normalize(cross(vec3(0, 0, 1), dir))
   const south = cross(east, dir)
 
   // The same easing as itemProgress() in motion.ts.
@@ -47,7 +46,7 @@ function place(m: MeshStandardNodeMaterial, axis: Vector3, tile: boolean): void 
   m.normalNode = varying(transformNormalToView(east.mul(n.x).add(dir.mul(n.y)).add(south.mul(n.z)))).normalize()
 }
 
-function field(shape: BufferGeometry, unsorted: readonly PlanetCell[], axis: Vector3, tile: boolean): Mesh {
+function field(shape: BufferGeometry, unsorted: readonly PlanetCell[], tile: boolean): Mesh {
   const cells = [...unsorted].sort((a, b) => a.far - b.far)
   const far = Float32Array.from(cells, (c) => c.far)
   const g = new InstancedBufferGeometry()
@@ -63,7 +62,7 @@ function field(shape: BufferGeometry, unsorted: readonly PlanetCell[], axis: Vec
   g.setAttribute('aPlace', new InstancedBufferAttribute(dir, 4))
   g.setAttribute('aCell', new InstancedBufferAttribute(cell, 4))
   const m = goodsMaterial(fract(float(instanceIndex).mul(0.61803)), false)
-  place(m, axis, tile)
+  place(m, tile)
   const mesh = new Mesh(g, m)
   mesh.frustumCulled = false
   mesh.userData.reach = () => {
@@ -82,10 +81,10 @@ export function setWave(planet: Group, time: number): void {
   planet.children.forEach((m) => (m.userData.reach as () => void)())
 }
 
-/** `byGroup[g]` are the cells that show goods of group g; `tiles` is every cell including the empty ones. */
-export function createPlanet(shapes: readonly BufferGeometry[], tile: BufferGeometry, byGroup: readonly PlanetCell[][], tiles: PlanetCell[], axis: Vector3): Group {
+/** Stands unturned, in geographic coordinates. `byGroup[g]` are the cells that show goods of group g; `tiles` is every cell including the empty ones. */
+export function createPlanet(shapes: readonly BufferGeometry[], tile: BufferGeometry, byGroup: readonly PlanetCell[][], tiles: PlanetCell[]): Group {
   const planet = new Group()
-  planet.add(field(tile, tiles, axis, true))
-  byGroup.forEach((cells, g) => cells.length && planet.add(field(shapes[g]!, cells, axis, false)))
+  planet.add(field(tile, tiles, true))
+  byGroup.forEach((cells, g) => cells.length && planet.add(field(shapes[g]!, cells, false)))
   return planet
 }

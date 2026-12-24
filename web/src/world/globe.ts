@@ -18,9 +18,10 @@ export function globeTurn(lon: number, lat: number): Matrix4 {
   return new Matrix4().makeBasis(east, up, south).transpose()
 }
 
-export function direction(lon: number, lat: number, turn: Matrix4, out = new Vector3()): Vector3 {
+/** Place on the unturned planet: its axis is z, the prime meridian looks along x. */
+export function direction(lon: number, lat: number, out = new Vector3()): Vector3 {
   const [l, p] = [(lon * Math.PI) / 180, (lat * Math.PI) / 180]
-  return out.set(Math.cos(p) * Math.cos(l), Math.cos(p) * Math.sin(l), Math.sin(p)).applyMatrix4(turn)
+  return out.set(Math.cos(p) * Math.cos(l), Math.cos(p) * Math.sin(l), Math.sin(p))
 }
 
 const step = (a: number, b: number, x: number) => Math.min(1, Math.max(0, (x - a) / (b - a)))

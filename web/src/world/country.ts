@@ -2,7 +2,7 @@ import { type BufferGeometry, Group, InstancedBufferAttribute, InstancedMesh, ty
 import { attribute } from 'three/tsl'
 import { EMPTY } from './allocate'
 import type { PlanetCell } from './planet'
-import { R, RAISED_ALTITUDE, RAISED_HALF, raise } from './globe'
+import { globeTurn, R, RAISED_ALTITUDE, RAISED_HALF, raise } from './globe'
 import { ease } from './motion'
 import { goodsMaterial } from './surface'
 
@@ -20,7 +20,10 @@ interface Item {
   seed: number
 }
 
-/** The thousand items of the opening country, moving between the raised plate and the planet. */
+/**
+ * The thousand items of one country, moving between the raised plate and the planet. Inside, the country lies on
+ * top of the planet (y up); the object itself carries the turn that puts it in its geographic place.
+ */
 export class Country {
   readonly object = new Group()
   readonly items: Item[]
@@ -28,7 +31,11 @@ export class Country {
   private readonly fields: { group: number; near?: InstancedMesh; far: InstancedMesh; count: number }[] = []
   private readonly slab: InstancedMesh
 
-  constructor(shapes: readonly BufferGeometry[], tile: BufferGeometry, xy: Float32Array, spacing: number, groups: Uint8Array, cells: readonly PlanetCell[], cellGroups: Uint8Array, axis: Vector3) {
+  constructor(shapes: readonly BufferGeometry[], tile: BufferGeometry, xy: Float32Array, spacing: number, groups: Uint8Array, cells: readonly PlanetCell[], cellGroups: Uint8Array, at: { lon: number; lat: number }) {
+    const turn = globeTurn(at.lon, at.lat)
+    this.axis = new Vector3(0, 0, 1).applyMatrix4(turn)
+    this.object.matrixAutoUpdate = false
+    this.object.matrix.copy(turn).transpose()
     this.itemRadius = (spacing * RAISED_HALF) / Math.sqrt(3)
     const rank = new Map<number, { cells: number[]; size: number; seen: number }>()
     groups.forEach((g) => {
@@ -47,12 +54,11 @@ export class Country {
       if (first) taken.add(at)
       const seed = (n * 0.61803398875) % 1
       return {
-        group, raised, home: cells[at]!, first, seed,
+        group, raised, home: { ...cells[at]!, dir: cells[at]!.dir.clone().applyMatrix4(turn) }, first, seed,
         raisedTurn: Math.PI / 6 + (Math.floor(seed * 6) * Math.PI) / 3,
         delay: (raised.length() / (RAISED_HALF * 1.3)) * 0.35,
       }
     })
-    this.axis = axis
 
     for (const [group, r] of rank)
       if (group !== EMPTY) this.fields.push({ group, far: this.make(shapes[group]!, r.size, false, true), count: r.size })
@@ -83,6 +89,10 @@ export class Country {
 
   private readonly axis: Vector3
 
+  private get toInside(): Matrix4 {
+    return new Matrix4().copy(this.object.matrix).transpose()
+  }
+
   dispose(): void {
     for (const mesh of this.object.children as InstancedMesh[]) {
       // Attributes of the models themselves stay: the next country shares them.
@@ -91,7 +101,9 @@ export class Country {
     }
   }
 
-  update(u: number, eye: Vector3, nearLimit: number): void {
+  /** `viewer` is where the camera is, in the coordinates of the planet. */
+  update(u: number, viewer: Vector3, nearLimit: number): void {
+    const eye = viewer.clone().applyMatrix4(this.toInside)
     const { amount } = raise(u)
     const down = 1 - amount
     const [pos, foot, up, east, south, scale] = [0, 1, 2, 3, 4, 5].map(() => new Vector3()) as [Vector3, Vector3, Vector3, Vector3, Vector3, Vector3]

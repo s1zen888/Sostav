@@ -1,5 +1,5 @@
 import { fog, float, positionView, screenUV, smoothstep, uniform, color, mix, vec2 } from 'three/tsl'
-import { type Group, type Material, type Mesh, type PerspectiveCamera, Vector3, type WebGPURenderer } from 'three/webgpu'
+import { Group, type Material, type Mesh, type PerspectiveCamera, Vector3, type WebGPURenderer } from 'three/webgpu'
 import { loadCells, loadComp, loadHex, loadMeta, loadSlots, HAS_DATA, NO_DATA, type Composition, type Country as CountryInfo, type Meta } from '../data/load'
 import { createLens, type Lens } from '../engine/lens'
 import { LOOKS, TOP, type Look } from '../engine/quality'
@@ -28,8 +28,7 @@ interface Kit {
 async function build({ meta, comp, shapes, home, xy }: Kit, res: 3 | 4): Promise<{ planet: Group; country: Country }> {
   const [cells, hex] = await Promise.all([loadCells(res), loadHex(res)])
   const slot = meta.countries[home]!.slot!
-  const turn = globeTurn(slot.lon, slot.lat)
-  const axis = new Vector3(0, 0, 1).applyMatrix4(turn)
+  const centre = direction(slot.lon, slot.lat)
   const sells = (c: number) => comp.of(c)
 
   const all: PlanetCell[] = []
@@ -42,14 +41,14 @@ async function build({ meta, comp, shapes, home, xy }: Kit, res: 3 | 4): Promise
       const pop = meta.countries[c]!.pop
       lift.set(c, pop ? terrace((sells(c).reduce((a, b) => a + b, 0) * 1e6) / pop) : 0.2)
     }
-    const dir = direction(cells.lon[n]!, cells.lat[n]!, turn)
+    const dir = direction(cells.lon[n]!, cells.lat[n]!)
     all.push({
       dir,
       turn: (hex[n * 2]! / 256) * (Math.PI / 3),
       radius: (hex[n * 2 + 1]! / 255) * HEX_KM[res] * KM * 1.01,
       lift: live ? lift.get(c)! : cells.status[n] === NO_DATA ? 0.2 : 0.1,
       thick: 0,
-      far: Math.acos(Math.min(1, Math.max(-1, dir.y))) / Math.PI,
+      far: Math.acos(Math.min(1, Math.max(-1, dir.dot(centre)))) / Math.PI,
     })
     if (live) {
       const list = owned.get(c)
@@ -76,8 +75,8 @@ async function build({ meta, comp, shapes, home, xy }: Kit, res: 3 | 4): Promise
   const groups = strata(sells(home), Array.from({ length: places }, (_, k) => xy[k * 2 + 1]! + bend(xy[k * 2]! * 1.6, xy[k * 2 + 1]! * 1.6) * 0.07))
   const tile = prism(-1, 0, '#b9b3a4', 0, 0.85)
   return {
-    planet: createPlanet(shapes.planet, tile, byGroup, all.filter((_, n) => !inHome.has(n)), axis),
-    country: new Country(shapes.country, tile, xy, slot.spacing, groups, mine.map((n) => all[n]!), layers(home, mine), axis),
+    planet: createPlanet(shapes.planet, tile, byGroup, all.filter((_, n) => !inHome.has(n))),
+    country: new Country(shapes.country, tile, xy, slot.spacing, groups, mine.map((n) => all[n]!), layers(home, mine), slot),
   }
 }
 
@@ -87,6 +86,8 @@ export class Shot {
   private readonly subject: Subject
   private readonly fogRange = uniform(vec2(1e4, 2e4) as never) as unknown as { value: { x: number; y: number } }
   private look: Look = LOOKS[TOP]!
+  /** planet and countries in geographic coordinates; its turn decides which place faces the viewer */
+  private readonly globe = new Group()
 
   private constructor(
     renderer: WebGPURenderer,
@@ -105,8 +106,17 @@ export class Shot {
     const spots = country.items.map((i) => i.raised)
     this.subject = { hero: spots[deepest(spots, shown)]!.clone() }
     this.info = { country: kit.meta.countries[kit.home]!, count: shown.filter(Boolean).length, year: YEAR }
-    stage.scene.add(planet, country.object)
+    this.globe.matrixAutoUpdate = false
+    this.globe.add(planet, country.object)
+    stage.scene.add(this.globe)
+    const { lon, lat } = this.info.country.slot!
+    this.turnTo(lon, lat)
     this.atmosphere()
+  }
+
+  turnTo(lon: number, lat: number): void {
+    this.globe.matrix.copy(globeTurn(lon, lat))
+    this.globe.updateMatrixWorld(true)
   }
 
   /** Fetches the close-ups the opening does not need; resolves when all of them are in place. */
@@ -133,7 +143,7 @@ export class Shot {
     const next = await build(this.kit, grid)
     const missing = new Set(this.country.coarse)
     await Promise.all(next.country.coarse.filter((g) => !missing.has(g)).map(async (g) => next.country.refine(g, await loadDetail(this.kit.meta.groups[g]!.id))))
-    this.stage.scene.remove(this.planet, this.country.object)
+    this.globe.remove(this.planet, this.country.object)
     this.planet.children.forEach((m) => {
       ;(m as Mesh).geometry.dispose()
       ;((m as Mesh).material as Material).dispose()
@@ -142,7 +152,8 @@ export class Shot {
     this.grid = grid
     this.planet = next.planet
     this.country = next.country
-    this.stage.scene.add(this.planet, this.country.object)
+    this.globe.add(this.planet, this.country.object)
+    this.globe.updateMatrixWorld(true)
   }
 
   /** Far things sink into the colour of the water, so the near side of the planet reads first. */
@@ -177,7 +188,7 @@ export class Shot {
     camera.updateProjectionMatrix()
 
     setWave(this.planet, wave(u))
-    this.country.update(u, camera.position, this.look.near)
+    this.country.update(u, camera.position.clone().applyMatrix4(this.globe.matrix.clone().transpose()), this.look.near)
     // A macro lens at the start; the focus deepens as the camera backs away.
     const macro = 1 - Math.min(1, Math.max(0, (u - 0.1) / 0.16))
     this.lens.set(s.focus * 0.97, s.focus * 0.75 + (1 - macro) * 40, 3 * macro * macro)

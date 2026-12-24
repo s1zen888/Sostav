@@ -1,0 +1,92 @@
+import { Vector3 } from 'three'
+import { expect, test } from 'vitest'
+import { cameraAt } from '../src/shot/camera'
+import { flightSeconds, Pilot, type View } from '../src/view/view'
+import { globeTurn, R } from '../src/world/globe'
+
+const planet: View = { lon: 170, lat: 10, u: 1, zoom: 1 }
+
+test('longitude goes the short way', () => {
+  const p = new Pilot(planet)
+  p.fly({ lon: -170 })
+  let travelled = 0
+  for (let k = 0; k < 300; k++) {
+    const was = p.view.lon
+    p.step(0.01)
+    travelled += Math.abs(p.view.lon - was)
+  }
+  expect(travelled).toBeCloseTo(20, 3)
+  expect(((p.view.lon % 360) + 360) % 360).toBeCloseTo(190, 6)
+})
+
+test('a flight takes 0.9 to 1.6 seconds, longer for further places', () => {
+  const at = (lon: number, lat: number, u = 1) => flightSeconds(planet, { lon, lat, u, zoom: 1 })
+  expect(at(170, 10)).toBeCloseTo(0.9)
+  expect(at(175, 10)).toBeLessThan(at(-150, 10))
+  expect(at(-10, -10, 0.5)).toBeCloseTo(1.6)
+})
+
+test('north stays up', () => {
+  for (let lon = -180; lon <= 180; lon += 24)
+    for (let lat = -80; lat <= 80; lat += 10) {
+      const axis = new Vector3(0, 0, 1).applyMatrix4(globeTurn(lon, lat))
+      for (const aspect of [16 / 9, 9 / 19]) {
+        const s = cameraAt(1, aspect, { hero: new Vector3(0, R, 0) })
+        const right = s.target.clone().sub(s.position).cross(s.up).normalize()
+        expect(Math.abs(axis.dot(right))).toBeLessThan(1e-9)
+      }
+    }
+})
+
+test('interrupting a flight never makes the view jump', () => {
+  for (let k = 0; k < 10; k++) {
+    const p = new Pilot({ lon: 60, lat: 40, u: 0.5, zoom: 1 })
+    p.fly({ lon: -100, lat: -20, u: 0.5 })
+    p.step(0.05 + k * 0.13)
+    const was = p.view
+    p.step(1e-4)
+    const pace = p.view.lon - was.lon
+    const now = p.view
+    p.fly({ lon: 15, lat: 60, u: 0.5 })
+    expect(p.view).toEqual(now)
+    p.step(1e-4)
+    expect(Math.abs(p.view.lon - now.lon - pace)).toBeLessThan(1e-4)
+  }
+})
+
+test('between two far countries the camera backs away and comes down again', () => {
+  const heights = (lon: number) => {
+    const p = new Pilot({ lon: 0, lat: 0, u: 0.5, zoom: 1 })
+    p.fly({ lon, u: 0.5 })
+    const us: number[] = []
+    for (let t = 0; t < 1.8; t += 1 / 120) { p.step(1 / 120); us.push(p.view.u) }
+    return us
+  }
+  expect(Math.max(...heights(120))).toBeGreaterThan(0.68)
+  expect(Math.max(...heights(6))).toBeLessThan(0.53)
+  for (const lon of [6, 120]) expect(heights(lon).at(-1)).toBeCloseTo(0.5, 1.8)
+})
+
+test('a drag follows the hand, rolls on and stops by itself', () => {
+  const p = new Pilot(planet)
+  for (let k = 0; k < 10; k++) { p.drag(-2, 1); p.step(1 / 60) }
+  expect(p.view.lon).toBeCloseTo(150, 6)
+  expect(p.view.lat).toBeCloseTo(20, 6)
+  p.release()
+  p.step(1 / 60)
+  expect(p.view.lon).toBeLessThan(149.5)
+  for (let k = 0; k < 300; k++) p.step(1 / 60)
+  expect(p.resting).toBe(true)
+  expect(p.view.lon).toBeGreaterThan(90)
+  p.drag(0, 500)
+  expect(p.view.lat).toBe(80)
+})
+
+test('a raised country can be moved about, but not lost', () => {
+  const p = new Pilot({ lon: 60, lat: 40, u: 0.5, zoom: 1 })
+  p.hold({ lon: 60, lat: 40, reach: 12 })
+  p.drag(-90, 60)
+  p.step(1 / 60)
+  expect(p.view.lat).toBeLessThanOrEqual(52)
+  expect(p.view.lon).toBeGreaterThanOrEqual(60 - 12 / Math.cos((52 * Math.PI) / 180) - 1e-9)
+})
