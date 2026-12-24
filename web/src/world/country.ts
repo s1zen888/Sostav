@@ -220,7 +220,8 @@ export class Country {
       spin.setFromAxisAngle(Y, Math.PI / 6 + shortest(it.home.turn - Math.PI / 6) * k)
       turn.setFromRotationMatrix(basis).multiply(spin)
       const ground = this.turnover.groundAt(n, now)
-      const wide = Math.max(1e-4, radius * ground)
+      // At home it stands on the land that is drawn there anyway.
+      const wide = Math.max(1e-4, radius * ground * (1 - k ** 8))
       foot.copy(pos).addScaledVector(up, -((1 - ground) ** 2) * FALL * radius)
       this.slab.setMatrixAt(n, m.compose(foot, turn, scale.set(wide, thick * Math.max(0.05, ground), wide)))
 

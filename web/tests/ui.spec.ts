@@ -610,3 +610,25 @@ test('on a phone the words of an answer do not lie on a tall country', async ({ 
     expect(words!.y + words!.height, query).toBeLessThanOrEqual(row!.y)
   }
 })
+
+test('a page that opens on the map never shows two titles at once', async ({ page }) => {
+  await page.addInitScript(() => {
+    const seen: number[] = ((window as unknown as { both: number[] }).both = [])
+    const look = () => {
+      const about = document.querySelector('.about')
+      const cover = document.querySelector('#cover .title .line > span')
+      if (about && cover) {
+        const { height } = cover.getBoundingClientRect()
+        const gone = cover.getBoundingClientRect().top - cover.parentElement!.getBoundingClientRect().top
+        const there = getComputedStyle(document.querySelector('#cover')!).visibility === 'hidden' ? 0 : Math.max(0, 1 - gone / height)
+        seen.push(Math.min(there, Number(getComputedStyle(about).opacity)))
+      }
+      requestAnimationFrame(look)
+    }
+    requestAnimationFrame(look)
+  })
+  await page.goto('/?y=2024')
+  await page.waitForSelector('html[data-ready]', { timeout: 25_000, state: 'attached' })
+  await expect.poll(() => page.locator('.about').evaluate((e) => Number(getComputedStyle(e).opacity))).toBe(1)
+  expect(Math.max(...(await page.evaluate(() => (window as unknown as { both: number[] }).both)))).toBeLessThan(0.15)
+})

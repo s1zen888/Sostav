@@ -12,6 +12,8 @@
 }
 :root {
   --water: #0e5a5e;
+  /* what rises behind the words */
+  --veil: 8 74 78;
   /* Only for what is lost in "what if". */
   --signal: #ffd23f;
   --big: clamp(4.5rem, min(13.6vw, 24.2vh), 18rem);
@@ -53,6 +55,9 @@ html, body { margin: 0; min-height: 100%; background: var(--water); color: #fff;
 /* What a reader sees while the scene is on its way. */
 #cover { position: fixed; inset: 0; pointer-events: none; transition: visibility 0s 0.7s; }
 #cover .title .line > span { translate: none; transition: translate 0.6s cubic-bezier(0.6, 0, 0.8, 0.3); }
+/* A page that opens on the map has words of its own where the title of the cover stands: they wait until it leaves, and it hurries. */
+[data-mode='map'] #cover .title .line > span { transition-duration: 0.34s; }
+:root:not([data-ready]) :is(.about, .compare) { opacity: 0; animation: none !important; }
 [data-ready] #cover { visibility: hidden; }
 [data-ready] #cover .title .line > span { translate: 0 112%; }
 #notice {

@@ -121,11 +121,11 @@ test('the last scene names the data sources, and only the last one', async ({ pa
 })
 
 for (const gl of ['', '&gl=webgl'])
-  test(`through a hole one sees the water, a country without data stays a bare slab${gl && ' (WebGL)'}`, async ({ page }) => {
+  test(`through a hole one sees the water inside the outlines, a country without data stays a bare slab${gl && ' (WebGL)'}`, async ({ page }) => {
     await page.goto(`/?y=2024&q=3${gl}`)
     await ready(page)
     const seen = await page.evaluate(async () => {
-      interface Planet { object: { scale: { setScalar(v: number): void } }; ground: { cells: { status: Uint8Array } }; turnover: { to: Uint8Array }; show(...a: unknown[]): void; step(now: number): boolean }
+      interface Planet { object: { scale: { setScalar(v: number): void }; children: { visible: boolean; material: { transparent: boolean } }[] }; ground: { cells: { status: Uint8Array } }; turnover: { to: Uint8Array }; show(...a: unknown[]): void; step(now: number): boolean }
       const { world, renderer, render } = (window as unknown as { sostav: { world: { planet: Planet; trade: { lifts: Float32Array }; now: number; touch(): void }; renderer: { domElement: HTMLCanvasElement; setAnimationLoop(f: null): void }; render(): void } }).sostav
       renderer.setAnimationLoop(null)
       const { planet } = world
@@ -154,12 +154,16 @@ for (const gl of ['', '&gl=webgl'])
       pierced((n) => status[n] === 0)
       const bare = await picture()
       pierced(() => true)
+      const left = await picture()
+      // The outlines stay on the water on purpose, so that a country that is gone keeps its place; besides them there is nothing.
+      planet.object.children.filter((c) => c.material.transparent).forEach((c) => (c.visible = false))
       const nothing = await picture()
       planet.object.scale.setScalar(0)
       const water = await picture()
-      return { full: difference(full, water), bare: difference(bare, water), nothing: difference(nothing, water) }
+      return { full: difference(full, water), bare: difference(bare, water), nothing: difference(nothing, water), left: difference(left, water) }
     })
     expect(seen.nothing.most).toBeLessThanOrEqual(2)
+    expect(seen.left.many).toBeGreaterThan(500)
     expect(seen.bare.many).toBeGreaterThan(500)
     expect(seen.full.many).toBeGreaterThan(seen.bare.many * 3)
   })

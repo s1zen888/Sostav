@@ -52,5 +52,5 @@ export class Governor {
   }
 }
 
-/** Level to start with, from the time one frame took at the best quality. */
-export const firstLevel = (ms: number): Level => (ms < 16 ? 3 : ms < 24 ? 2 : ms < 50 ? 1 : 0)
+/** Level to start with, from the time one frame took at the best quality; the picture stood still then, and in motion it costs more. */
+export const firstLevel = (ms: number): Level => (ms < 14 ? 3 : ms < 21 ? 2 : ms < 50 ? 1 : 0)

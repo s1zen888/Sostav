@@ -24,6 +24,7 @@ const fine = (page: Page) => page.waitForSelector('html[data-ready][data-fine]',
 
 let server: PreviewServer
 test.beforeAll(async () => {
+  test.setTimeout(180_000) // a busy computer builds the site slowly
   await build({ logLevel: 'silent' })
   server = await preview({ logLevel: 'silent', preview: { port: PORT, strictPort: true, host: '127.0.0.1' } })
 })

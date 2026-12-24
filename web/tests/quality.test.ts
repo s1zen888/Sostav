@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { Governor, TOP } from '../src/engine/quality'
+import { firstLevel, Governor, TOP } from '../src/engine/quality'
 
 const run = (g: Governor, ms: number, frames: number) => {
   for (let k = 0; k < frames; k++) g.frame(ms)
@@ -33,4 +33,8 @@ test('the picture never goes back up on its own, so it does not flicker between 
   const low = g.level
   run(g, 4, 5000)
   expect(g.level).toBeLessThanOrEqual(low)
+})
+
+test('the first level leaves room for what costs more in motion', () => {
+  expect([10, 18, 23, 40, 60].map(firstLevel)).toEqual([3, 2, 1, 1, 0])
 })

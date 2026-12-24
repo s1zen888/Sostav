@@ -124,9 +124,13 @@ export class Pilot {
     this.lat.value = this.lat.target = lat
   }
 
+  /** the reader has asked for less motion: the planet does not roll on */
+  calm = false
+
   release(): void {
     if (!this.held) return
     this.held = null
+    if (this.calm) return [this.lon, this.lat].forEach((s) => s.set(s.value))
     this.lon.coast(1.6)
     this.lat.coast(1.6)
     const [lon, lat] = this.bound(this.lon.target, this.lat.target)

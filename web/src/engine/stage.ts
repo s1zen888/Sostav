@@ -3,8 +3,9 @@ import {
   type Texture, type WebGPURenderer,
 } from 'three/webgpu'
 import { mix, normalize, positionLocal, smoothstep, step, vec3 } from 'three/tsl'
+import { STYLE } from '../world/style'
 
-export const WATER = new Color('#0e5a5e')
+export const WATER = new Color(STYLE.water)
 
 /**
  * A photo studio painted on a dome: reflections come from here, so nothing has to be downloaded.

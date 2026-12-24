@@ -1,5 +1,6 @@
 import { Matrix4, Vector3 } from 'three'
 import { ease } from './motion'
+import { STYLE } from './style'
 
 /** Planet radius in scene units; one unit is 63.7 km. */
 export const R = 100
@@ -10,7 +11,7 @@ export const RAISED_HALF = 26
 export const RAISED_ALTITUDE = 9
 
 /** Lower face of the continents. */
-export const KEEL = 2.4
+export const KEEL = 0.5
 
 /** The planet is turned so that the chosen country sits on top: x east, y up, z south. */
 export function globeTurn(lon: number, lat: number): Matrix4 {
@@ -54,8 +55,11 @@ export const RISE = 0.13
 /** How far a cell has risen; `far` is its distance from where the wave starts, 0…1. The planet repeats this on the graphics card. */
 export const waveUp = (time: number, far: number): number => ease(step(0, 1, (time - far * (1 - RISE)) / RISE))
 
+/** Higher steps would show more of their sides than of their shape. */
+const [LOWEST, HIGHEST] = STYLE.terrace
+
 /** Height of a country on the planet: the logarithm of what it sells abroad per inhabitant, in dollars. */
 export function terrace(perHead: number): number {
-  if (!(perHead > 0)) return 0
-  return 0.5 + 6.5 * step(1.2, 5, Math.log10(perHead))
+  if (!(perHead > 0)) return LOWEST
+  return LOWEST + HIGHEST * step(1.2, 5, Math.log10(perHead))
 }

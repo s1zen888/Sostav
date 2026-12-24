@@ -40,8 +40,9 @@ test('everything the first scene needs fits the limits even without compression 
   const models = ['planet', 'country', 'oil'].map((f) => size(`models/${f}.glb`))
   const fonts = ['SofiaSans.woff2', 'SofiaSansExtraCondensed.woff2'].map((f) => size(`fonts/${f}`))
   const sum = [...common, ...models, ...fonts].reduce((a, b) => a + b, 0) + 280 * 1024 // code
-  expect(sum + size('data/cells-4.bin') + size('data/hex-4.bin')).toBeLessThan(2.5e6)
-  expect(sum + size('data/cells-3.bin') + size('data/hex-3.bin')).toBeLessThan(1.8e6)
+  const land = (res: 3 | 4) => ['cells', 'hex', 'land'].reduce((a, f) => a + size(`data/${f}-${res}.bin`), size('data/sea.bin'))
+  expect(sum + land(4)).toBeLessThan(2.5e6)
+  expect(sum + land(3)).toBeLessThan(1.8e6)
 })
 
 test.each([3, 4] as const)('cells at level %i lie on the globe and name real countries', async (res) => {

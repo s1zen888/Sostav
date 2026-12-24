@@ -2,7 +2,7 @@ import math
 import numpy as np
 import pytest
 
-from pipeline.geo import NO_COUNTRY, Cell, disputed, land_cells, read_cells, shape, slots, write_cells
+from pipeline.geo import IS_ICE, NO_COUNTRY, Cell, disputed, land_cells, read_cells, shape, slots, write_cells
 
 
 @pytest.mark.parametrize("iso", ["UZB", "SGP", "MDV", "FJI", "RUS", "CHL", "USA", "NLD"])
@@ -60,8 +60,9 @@ def cells():
     return land_cells(3)
 
 
-def test_no_antarctica(cells):
-    assert min(c.lat for c in cells) > -60
+def test_antarctica_is_ice_and_belongs_to_nobody(cells):
+    assert {(c.iso3, c.status) for c in cells if c.lat < -60} == {(None, IS_ICE)}
+    assert min(c.lat for c in cells if c.status != IS_ICE) > -60
 
 
 def test_every_shape_has_a_cell(cells):

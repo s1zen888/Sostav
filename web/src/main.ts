@@ -292,6 +292,7 @@ async function boot(life: AbortController): Promise<void> {
     const now = at?.kind === 'item' && at.group === EMPTY ? null : at // bare land has nothing to tell
     const key = JSON.stringify(now)
     if (key === under) return
+    world.light(now?.kind === 'land' || now?.kind === 'gone' ? now.country : null)
     under = key
     clearTimeout(settling)
     settling = setTimeout(() => {

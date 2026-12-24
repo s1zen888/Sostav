@@ -3,7 +3,7 @@
   import type { Readable } from 'svelte/store'
   import { fade } from 'svelte/transition'
   import type { Library } from '../data/library'
-  import { DISPUTED, NO_DATA, rowOf, type Composition, type Meta, type Partner } from '../data/load'
+  import { DISPUTED, ICE, NO_DATA, rowOf, type Composition, type Meta, type Partner } from '../data/load'
   import { START, type State, type Store, type What as Question } from '../state/state'
   import { GROUPS, type Outcome } from '../what/reckon'
   import type { Reckoner } from '../what/reckoner'
@@ -105,6 +105,7 @@
     if (gone !== null) return nameOf(meta.countries[gone]!)
     if (chosen !== null) return nameOf(meta.countries[chosen]!)
     if (under?.status === DISPUTED) return 'Спорная территория'
+    if (under?.status === ICE) return 'Антарктида'
     if (under?.country != null) return nameOf(meta.countries[under.country]!)
     if (answered) return titleOf(answered.what, meta)
     return s.direction === 'sells' ? 'Что продают страны' : 'Что покупают страны'
@@ -115,6 +116,7 @@
     const { direction, year } = loaded.state
     const none = { goods: '', partners: '', note: '' }
     if (under?.status === DISPUTED) return { sum: 'Ни к одной стране не отнесена', ...none }
+    if (under?.status === ICE) return { sum: 'Здесь никто не торгует', ...none }
     if (under?.country != null && under.status === NO_DATA) return { sum: 'Нет данных', ...none }
     const who = chosen ?? under?.country ?? null
     if (who !== null) return facts(meta, meta.countries[who]!, values, chosen === null || loaded.state.country !== s.country ? [] : loaded.partners, direction, year)
@@ -148,7 +150,7 @@
   <p class="trouble">Данные не загрузились. Проверьте интернет. <button onclick={again}>Повторить</button></p>
 {/snippet}
 
-<div class={['ui', s.mode, place, whole && 'whole', second !== null && 'pair']} style:--crowded={$crowded}>
+<div class={['ui', s.mode, place, whole && 'whole', second !== null && 'pair', s.mode === 'map' && chosen === null && 'space']} style:--crowded={$crowded}>
   <header>
     <button class="brand" onclick={() => (s.mode === 'story' ? scrollTo({ top: 0, behavior: 'smooth' }) : store.set({ ...START }))}>Состав</button>
     {#if s.mode === 'story'}
@@ -234,13 +236,15 @@
 
 <style>
   .ui { position: fixed; inset: 0; pointer-events: none; --side: 3.4vw; font-size: clamp(1rem, min(1.2vw, 2.15vh), 1.5rem); line-height: 1.35; }
+  /* Around the planet it is darker than around a raised country. */
+  .space { --veil: 3 44 51; }
   .ui :global(:focus-visible) { outline: 2px solid #fff; outline-offset: 0.3em; }
   /* The land comes under the words when the reader moves closer; the colour of the water then rises behind them. */
   .map::before {
     content: ''; position: absolute; inset: 0; opacity: var(--crowded);
-    background: linear-gradient(90deg, rgb(8 74 78 / 0.94) 0 30%, transparent 56%), linear-gradient(0deg, rgb(8 74 78 / 0.94) 0 9%, transparent 24%), linear-gradient(180deg, rgb(8 74 78 / 0.9) 0 5%, transparent 15%);
+    background: linear-gradient(90deg, rgb(var(--veil) / 0.94) 0 30%, transparent 56%), linear-gradient(0deg, rgb(var(--veil) / 0.94) 0 9%, transparent 24%), linear-gradient(180deg, rgb(var(--veil) / 0.9) 0 5%, transparent 15%);
   }
-  .pair::before { background: linear-gradient(0deg, rgb(8 74 78 / 0.94) 0 26%, transparent 40%), linear-gradient(180deg, rgb(8 74 78 / 0.94) 0 22%, transparent 34%); }
+  .pair::before { background: linear-gradient(0deg, rgb(var(--veil) / 0.94) 0 26%, transparent 40%), linear-gradient(180deg, rgb(var(--veil) / 0.94) 0 22%, transparent 34%); }
   /* Over the shine of the barrels the words at the top need a darker ground. */
   .story::before { content: ''; position: absolute; inset: 0 0 auto; height: 22vh; opacity: var(--dusk, 0); background: linear-gradient(180deg, rgb(3 12 13 / 0.86) 0 30%, transparent); }
   /* The words of the map wait until the camera has left the barrels. */
@@ -273,7 +277,7 @@
     .asked .about { top: 25%; }
     .hurt .about { top: 40%; }
     .asked .about p, .hurt .about p { margin-top: 0.2em; }
-    .asked.whole::before { opacity: 1; background: linear-gradient(90deg, rgb(8 74 78 / 0.94) 0 66%, transparent 84%); }
+    .asked.whole::before { opacity: 1; background: linear-gradient(90deg, rgb(var(--veil) / 0.94) 0 66%, transparent 84%); }
   }
   /* A phone on its side. */
   @media (min-aspect-ratio: 1) and (max-height: 480px) {
@@ -285,11 +289,11 @@
   }
   @media (max-aspect-ratio: 1) {
     .ui { --side: 5vw; font-size: clamp(1rem, 4.2vw, 1.6rem); }
-    .map::before { opacity: 1; background: linear-gradient(180deg, rgb(8 74 78 / 0.94) 0 calc(16% + 20% * var(--crowded)), transparent calc(30% + 22% * var(--crowded))), linear-gradient(0deg, rgb(8 74 78 / 0.94) 0 14%, transparent 24%); }
-    .map.pair::before { background: linear-gradient(180deg, rgb(8 74 78 / 0.94) 0 14%, transparent 22%), linear-gradient(0deg, rgb(8 74 78 / 0.94) 0 14%, transparent 20%); }
+    .map::before { opacity: 1; background: linear-gradient(180deg, rgb(var(--veil) / 0.94) 0 calc(16% + 20% * var(--crowded)), transparent calc(30% + 22% * var(--crowded))), linear-gradient(0deg, rgb(var(--veil) / 0.94) 0 14%, transparent 24%); }
+    .map.pair::before { background: linear-gradient(180deg, rgb(var(--veil) / 0.94) 0 14%, transparent 22%), linear-gradient(0deg, rgb(var(--veil) / 0.94) 0 14%, transparent 20%); }
     header { gap: 0.9em; }
     .about, .asked .about { top: 8.5vh; width: auto; right: var(--side); }
-    .asked.whole::before { opacity: 1; background: linear-gradient(180deg, rgb(8 74 78 / 0.94) 0 66%, transparent 76%), linear-gradient(0deg, rgb(8 74 78 / 0.94) 0 18%, transparent 24%); }
+    .asked.whole::before { opacity: 1; background: linear-gradient(180deg, rgb(var(--veil) / 0.94) 0 66%, transparent 76%), linear-gradient(0deg, rgb(var(--veil) / 0.94) 0 18%, transparent 24%); }
     .about > :global(h2) { position: static; }
     .about .sum { font-size: 1.6em; }
     /* A tall country reaches up to the words, so the caution stands below it. */

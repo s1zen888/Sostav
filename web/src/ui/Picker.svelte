@@ -60,7 +60,7 @@
 
 <style>
   .search { position: fixed; inset: 0; z-index: 2; pointer-events: auto; }
-  .shade { position: absolute; inset: 0; width: 100%; height: 100%; background: rgb(8 74 78 / 0.97); cursor: default; outline: 0; }
+  .shade { position: absolute; inset: 0; width: 100%; height: 100%; background: rgb(var(--veil) / 0.97); cursor: default; outline: 0; }
   .box { position: absolute; inset: 9vh var(--side) 4vh; display: flex; flex-direction: column; font: 700 min(8.4vh, 7vw) / 1.02 'Sofia Sans Extra Condensed', sans-serif; pointer-events: none; }
   input { flex: none; width: 100%; border-bottom: 2px solid #fff; padding-bottom: 0.08em; outline: 0; cursor: text; caret-color: #fff; }
   .search .box input:focus-visible { outline: 0; } /* the cursor and the line under the word show the place */

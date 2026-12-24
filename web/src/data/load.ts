@@ -4,6 +4,31 @@ export const NO_COUNTRY = 0x3fff
 export const HAS_DATA = 0
 export const NO_DATA = 1
 export const DISPUTED = 2
+/** Antarctica: land, but nobody's trade */
+export const ICE = 3
+
+/** What lies behind an edge of a cut hexagon; `pipeline/land.py` writes them. */
+export const [INSIDE, COAST, BORDER, DRAWN, CELL_SIDE, DISPUTED_BORDER] = [0, 1, 2, 3, 4, 5] as const
+
+/** Hexagons that are not whole, cut along the true outlines of the countries. */
+export interface Land {
+  /** the cell every ring belongs to */
+  cell: Uint32Array
+  /** where the corners of a ring begin; one number more than there are rings */
+  first: Uint32Array
+  /** kilometres east and north of the centre of the cell */
+  x: Float32Array
+  y: Float32Array
+  /** what is behind the edge that starts at a corner */
+  kind: Uint8Array
+  /** the cell behind a border, -1 elsewhere */
+  other: Int32Array
+  /** cut cells: where the goods stand in them, kilometres, and how large they are, 1 = as in a whole cell */
+  seats: { cell: Uint32Array; x: Float32Array; y: Float32Array; size: Float32Array }
+}
+
+/** Distance of the sea from land: rows from south to north, the root of the share of `km`. */
+export interface Depths { wide: number; tall: number; km: number; data: Uint8Array }
 
 export interface Country {
   code: number | null
@@ -86,6 +111,58 @@ export async function loadSlots(iso3: string): Promise<Float32Array> {
 export async function loadHex(resolution: 3 | 4): Promise<Uint8Array> {
   return new Uint8Array(await bytes(`hex-${resolution}.bin`))
 }
+
+/** Some files are packed with gzip; a host that unpacks them by itself does no harm. */
+async function unpacked(raw: ArrayBuffer): Promise<ArrayBuffer> {
+  const [a, b] = new Uint8Array(raw, 0, 2)
+  if (a !== 0x1f || b !== 0x8b) return raw
+  return new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
+}
+
+export async function loadLand(resolution: 3 | 4): Promise<Land> {
+  const raw = await unpacked(await bytes(`land-${resolution}.bin`))
+  const unit = resolution === 4 ? 0.25 : 0.5
+  const [rings, corners, others, cut] = new Uint32Array(raw, 0, 4) as unknown as [number, number, number, number]
+  let at = 16
+  const take = <T>(make: new (raw: ArrayBuffer, at: number, count: number) => T, count: number, size: number): T => {
+    const out = new make(raw, at, count)
+    at += count * size
+    return out
+  }
+  const beyond = take(Int32Array, others, 4)
+  const [cellSteps, sizes, starts] = [take(Uint16Array, rings, 2), take(Uint16Array, rings, 2), take(Int16Array, rings * 2, 2)]
+  const [seatSteps, seatAt] = [take(Uint16Array, cut, 2), take(Int16Array, cut * 2, 2)]
+  const steps = take(Int8Array, (corners - rings) * 2, 1)
+  const [kind, seatSize] = [take(Uint8Array, corners, 1), take(Uint8Array, cut, 1)]
+
+  const sum = (list: Uint16Array) => {
+    let n = 0
+    return Uint32Array.from(list, (step) => (n += step))
+  }
+  const cell = sum(cellSteps)
+  const first = new Uint32Array(rings + 1)
+  const [x, y, other] = [new Float32Array(corners), new Float32Array(corners), new Int32Array(corners).fill(-1)]
+  let [step, link] = [0, 0]
+  for (let r = 0, k = 0; r < rings; r++) {
+    first[r] = k
+    let [px, py] = [starts[r]!, starts[rings + r]!]
+    for (let n = 0; n < sizes[r]!; n++, k++) {
+      if (n) {
+        px += steps[step]!
+        py += steps[corners - rings + step]!
+        step++
+      }
+      x[k] = px * unit
+      y[k] = py * unit
+      if (kind[k] === BORDER || kind[k] === DISPUTED_BORDER) other[k] = cell[r]! + beyond[link++]!
+    }
+    first[r + 1] = k
+  }
+  const km = (from: number) => Float32Array.from({ length: cut }, (_, n) => seatAt[from + n]! * unit)
+  return { cell, first, x, y, kind, other, seats: { cell: sum(seatSteps), x: km(0), y: km(cut), size: Float32Array.from(seatSize, (v) => v / 255) } }
+}
+
+export const loadDepths = async (): Promise<Depths> => ({ wide: 1024, tall: 512, km: 900, data: new Uint8Array(await unpacked(await bytes('sea.bin'))) })
 
 /** Row of comp.bin that holds the country in that year; several countries once reported together. */
 export function rowOf(meta: Meta, country: number, year: number): number {

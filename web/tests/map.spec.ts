@@ -235,3 +235,18 @@ for (const quality of [3, 1]) test(`at quality ${quality} nothing is left to com
   await rest(page)
   expect(await programs()).toBe(before)
 })
+
+test('the country under the pointer lights up, and goes out when the pointer leaves', async ({ page }) => {
+  await open(page, 'y=2024')
+  const hot = () => page.evaluate(() => {
+    const { world } = window.sostav as unknown as { world: { kit: { meta: { countries: { iso3: string }[] } }; hot: { country: number; heat: { value: number } }[] } }
+    return world.hot.filter((h) => h.heat.value > 0.99).map((h) => world.kit.meta.countries[h.country]!.iso3)
+  })
+  await page.evaluate(() => (window.sostav.world.pilot as unknown as { set(v: object): void }).set({ lon: -52, lat: -23, u: 1, zoom: 2 }))
+  const { width, height } = page.viewportSize()!
+  // The planet stands to the right of the words, and its middle is what the camera looks at.
+  await page.mouse.move(width * 0.72, height * 0.5)
+  await expect.poll(hot).toEqual(['BRA'])
+  await page.mouse.move(5, 5)
+  await expect.poll(hot).toEqual([])
+})

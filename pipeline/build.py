@@ -13,6 +13,7 @@ from pipeline.composition import SELLS, composition, country_index, years
 from pipeline.geo import HAS_DATA, NO_DATA, RAW, Slots, hexagons, land_cells, records, shape, slots, write_cells
 from pipeline.groups import GROUPS
 from pipeline.ingest import countries
+from pipeline.land import cut, write_depths, write_land
 from pipeline.partners import SHARED, layer_order, partners
 from pipeline.whatif import slices
 
@@ -101,6 +102,8 @@ def build(
         ]
         write_cells(out / f"cells-{res}.bin", cells, index)
         hexagons(cells, res).tofile(out / f"hex-{res}.bin")
+        write_land(out / f"land-{res}.bin", cut(res, land_cells(res)), res)
+    write_depths(out / "sea.bin")
     # One file per direction and year, so that a page loads only what it shows.
     (out / "comp").mkdir(exist_ok=True)
     for d, name in enumerate(DIRECTIONS):

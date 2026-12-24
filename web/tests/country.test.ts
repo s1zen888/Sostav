@@ -122,7 +122,7 @@ test('the group under the pointer lifts off softly, not with a jerk', async () =
   expect(c.busy(0)).toBe(false)
 })
 
-test('a hole has neither goods nor ground, up on the plate and on the planet', async () => {
+test('a hole has neither goods nor ground; at home all the ground belongs to the planet', async () => {
   const c = rig()
   const { place, goods: g } = await goods('KAZ', 'buys', 2024)
   c.take(place, g)
@@ -133,6 +133,6 @@ test('a hole has neither goods nor ground, up on the plate and on the planet', a
   for (const u of [0.5, 0.74]) {
     c.update(u, new Vector3(0, 0, 400), 42, 5, 0.016)
     expect(drawn(c)).toBe(750)
-    expect(c.items.filter((it, n) => (u === 0.5 || it.first) && width(n) > 1e-3 === (items[n] === HOLE))).toEqual([])
+    expect(c.items.filter((_, n) => width(n) > 1e-3 !== (u === 0.5 && items[n] !== HOLE))).toEqual([])
   }
 })

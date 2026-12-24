@@ -1,10 +1,12 @@
 import type { Ray, Vector3 } from 'three'
-import type { Cells } from '../data/load'
-import { direction, R } from '../world/globe'
+import type { Cells, Land } from '../data/load'
+import { direction, KM, R } from '../world/globe'
 
 const rad = Math.PI / 180
 /** Goods stand on the ground, so the pointer meets them a little above it. */
 const GOODS = 0.25
+/** An island is caught from this far, or nobody would hit it. */
+const REACH = 9 * KM
 /** Shortest step along a ray, a fraction of a cell. */
 const STEP = 0.15
 
@@ -22,9 +24,18 @@ export class Picker {
   private readonly rowTops: Float32Array
   private highest = 0
   private heights!: Float32Array
+  /** pieces of the hexagons that are cut by a coast or a border: where they begin in every box, and their numbers */
+  private readonly pieceStart: Int32Array
+  private readonly pieces: Int32Array
+  /** the middle of every piece, and the cosine of the angle within which it lies */
+  private readonly middles: Float32Array
+  /** corners of the pieces, scene units */
+  private readonly xs: Float32Array
+  private readonly ys: Float32Array
+  private readonly cut: Uint8Array
 
-  /** `radii` are the sizes of the cells in scene units. */
-  constructor(cells: Cells, lifts: Float32Array, private readonly radii: Float32Array) {
+  /** `radii` are the sizes of the cells in scene units; without `land` every cell is a whole hexagon. */
+  constructor(cells: Cells, lifts: Float32Array, private readonly radii: Float32Array, private readonly land?: Land) {
     const widest = radii.reduce((a, b) => Math.max(a, b), 0) / R / rad
     this.size = Math.max(1, widest * 1.2)
     this.rows = Math.ceil(180 / this.size)
@@ -47,6 +58,35 @@ export class Picker {
     const next = this.start.slice()
     this.list = new Int32Array(cells.count)
     for (let n = 0; n < cells.count; n++) this.list[next[box[n]!]!++] = n
+
+    const count = land?.cell.length ?? 0
+    this.xs = Float32Array.from(land?.x ?? [], (v) => v * KM)
+    this.ys = Float32Array.from(land?.y ?? [], (v) => v * KM)
+    this.cut = new Uint8Array(cells.count)
+    land?.seats.cell.forEach((n) => (this.cut[n] = 1))
+    this.pieceStart = new Int32Array(boxes + 1)
+    const home = new Int32Array(count)
+    this.middles = new Float32Array(count * 4)
+    for (let p = 0; p < count; p++) {
+      const [from, to] = [land!.first[p]!, land!.first[p + 1]!]
+      let [x, y] = [0, 0]
+      for (let k = from; k < to; k++) {
+        x += (land!.x[k]! * KM) / (to - from)
+        y += (land!.y[k]! * KM) / (to - from)
+      }
+      const [px, py, pz] = this.place(land!.cell[p]!, x, y)
+      let wide = 0
+      for (let k = from; k < to; k++) wide = Math.max(wide, Math.hypot(land!.x[k]! * KM - x, land!.y[k]! * KM - y))
+      this.middles.set([px, py, pz, Math.cos((wide * 1.02 + REACH) / R)], p * 4)
+      const r = Math.min(this.rows - 1, Math.floor((Math.asin(pz) / rad + 90) / this.size))
+      home[p] = this.first[r]! + this.column(r, Math.atan2(py, px) / rad)
+      this.pieceStart[home[p]! + 1]!++
+    }
+    for (let b = 0; b < boxes; b++) this.pieceStart[b + 1]! += this.pieceStart[b]!
+    const free = this.pieceStart.slice()
+    this.pieces = new Int32Array(count)
+    for (let p = 0; p < count; p++) this.pieces[free[home[p]!]!++] = p
+
     this.tops = new Float32Array(boxes)
     this.rowTops = new Float32Array(boxes)
     this.lifts = lifts
@@ -59,6 +99,8 @@ export class Picker {
     const own = this.rowTops.fill(-Infinity)
     for (let b = 0; b < own.length; b++)
       for (let k = this.start[b]!; k < this.start[b + 1]!; k++) own[b] = Math.max(own[b]!, lifts[this.list[k]!]!)
+    for (let b = 0; b < own.length; b++)
+      for (let k = this.pieceStart[b]!; k < this.pieceStart[b + 1]!; k++) own[b] = Math.max(own[b]!, lifts[this.land!.cell[this.pieces[k]!]!]!)
     for (let r = 0; r < this.rows; r++) {
       const count = this.first[r + 1]! - this.first[r]!
       for (let c = 0; c < count; c++) {
@@ -93,20 +135,84 @@ export class Picker {
         t += Math.max(STEP, Math.min(above, this.size * rad * R * 0.9))
         continue
       }
-      const n = this.nearest(r, lon, x / far, y / far, z / far)
+      const n = this.under(r, lon, x / far, y / far, z / far, height)
       if (n >= 0 && height <= this.heights[n]!) return n
       t += STEP
     }
     return null
   }
 
+  /** The place `x` east and `y` north of the centre of a cell, scene units; the pieces are drawn on the plane that touches the planet there. */
+  private place(cell: number, x: number, y: number): [number, number, number] {
+    const [a, b, c] = [this.dirs[cell * 3]!, this.dirs[cell * 3 + 1]!, this.dirs[cell * 3 + 2]!]
+    const flat = Math.hypot(a, b) || 1
+    const [e, n] = [x / R, y / R]
+    const v = [a - (b / flat) * e - ((c * a) / flat) * n, b + (a / flat) * e - ((c * b) / flat) * n, c + flat * n] as const
+    const l = Math.hypot(...v)
+    return [v[0] / l, v[1] / l, v[2] / l]
+  }
+
+  /** The cell whose land is drawn at a place of the unit sphere, -1 = water or nothing there reaches up to `height`. */
+  private under(row: number, lon: number, x: number, y: number, z: number, height: number): number {
+    const hex = this.nearest(row, lon, x, y, z)
+    if (!this.land || (hex >= 0 && !this.cut[hex])) return hex
+    const { cell, first } = this.land
+    const { xs, ys, middles: m } = this
+    const boxes: number[] = []
+    let tall = false
+    this.around(row, lon, (b) => {
+      boxes.push(b)
+      for (let i = this.pieceStart[b]!; i < this.pieceStart[b + 1]! && !tall; i++) {
+        const p = this.pieces[i]!
+        tall = height <= this.heights[cell[p]!]! && x * m[p * 4]! + y * m[p * 4 + 1]! + z * m[p * 4 + 2]! >= m[p * 4 + 3]!
+      }
+    })
+    if (!tall) return -1
+    let inside = -1
+    let close = -1
+    let least = REACH * REACH
+    for (const b of boxes)
+      for (let i = this.pieceStart[b]!; i < this.pieceStart[b + 1]! && inside < 0; i++) {
+        const p = this.pieces[i]!
+        if (x * m[p * 4]! + y * m[p * 4 + 1]! + z * m[p * 4 + 2]! < m[p * 4 + 3]!) continue
+        const n = cell[p]!
+        const a = this.dirs[n * 3]!
+        const o = this.dirs[n * 3 + 1]!
+        const c = this.dirs[n * 3 + 2]!
+        const depth = x * a + y * o + z * c
+        const flat = Math.hypot(a, o) || 1
+        const px = ((y * a - x * o) / flat / depth) * R
+        const py = ((z * flat - (c * (x * a + y * o)) / flat) / depth) * R
+        const [from, to] = [first[p]!, first[p + 1]!]
+        let odd = false
+        for (let k = from, j = to - 1; k < to; j = k++) {
+          const ax = xs[k]!
+          const ay = ys[k]!
+          const bx = xs[j]!
+          const by = ys[j]!
+          if (ay > py !== by > py && px < ((bx - ax) * (py - ay)) / (by - ay) + ax) odd = !odd
+          const gap = (ax - px) ** 2 + (ay - py) ** 2
+          if (gap < least) {
+            close = n
+            least = gap
+          }
+        }
+        if (odd) inside = n
+      }
+    return inside >= 0 ? inside : close
+  }
+
   private nearest(row: number, lon: number, x: number, y: number, z: number): number {
-    let [best, most] = [-1, -1]
+    let best = -1
+    let most = -1
     this.around(row, lon, (b) => {
       for (let k = this.start[b]!; k < this.start[b + 1]!; k++) {
         const n = this.list[k]!
         const dot = x * this.dirs[n * 3]! + y * this.dirs[n * 3 + 1]! + z * this.dirs[n * 3 + 2]!
-        if (dot > most) [best, most] = [n, dot]
+        if (dot > most) {
+          best = n
+          most = dot
+        }
       }
     })
     // Beyond the corner of the hexagon there is water.
@@ -123,7 +229,8 @@ export class Picker {
     for (let r = Math.max(0, row - 1); r <= Math.min(this.rows - 1, row + 1); r++) {
       const count = this.first[r + 1]! - this.first[r]!
       const c = this.column(r, lon)
-      if (count <= 3) for (let k = 0; k < count; k++) f(this.first[r]! + k)
+      // Around a pole all boxes are neighbours.
+      if (count <= 7) for (let k = 0; k < count; k++) f(this.first[r]! + k)
       else for (let k = c - 1; k <= c + 1; k++) f(this.first[r]! + ((k + count) % count))
     }
   }

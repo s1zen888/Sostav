@@ -190,3 +190,17 @@ test('when the window turns in the middle of a flight, the camera arrives as clo
   for (let k = 0; k < 240; k++) p.step(1 / 60)
   expect(p.view.zoom).toBeCloseTo(0.68, 3)
 })
+
+test('with less motion the planet stops where the hand lets it go', () => {
+  const p = new Pilot({ lon: 0, lat: 0, u: 1, zoom: 1 })
+  p.calm = true
+  for (let k = 0; k < 10; k++) {
+    p.drag(2, 0)
+    p.step(1 / 60)
+  }
+  p.release()
+  const { lon } = p.view
+  for (let k = 0; k < 60; k++) p.step(1 / 60)
+  expect(p.view.lon).toBe(lon)
+  expect(p.resting).toBe(true)
+})

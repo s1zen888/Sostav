@@ -12,11 +12,13 @@ import shapefile
 import shapely
 from shapely.geometry.base import BaseGeometry
 
+from pipeline.sphere import Frame
+
 RAW = Path(__file__).parent.parent / "data" / "raw"
 COUNTRIES = RAW / "ne_countries" / "ne_50m_admin_0_countries.zip"
 DISPUTED = RAW / "ne_disputed" / "ne_10m_admin_0_disputed_areas.zip"
 
-HAS_DATA, NO_DATA, IS_DISPUTED = 0, 1, 2
+HAS_DATA, NO_DATA, IS_DISPUTED, IS_ICE = 0, 1, 2, 3
 NO_COUNTRY = 0x3FFF
 EARTH_KM = 6371.0088
 
@@ -51,7 +53,7 @@ class Record(NamedTuple):
 
 
 @functools.cache
-def records() -> dict[str, Record]:
+def _everything() -> dict[str, Record]:
     out = {}
     with shapefile.Reader(str(COUNTRIES), encoding="utf-8") as src:
         for sr in src.iterShapeRecords():
@@ -63,8 +65,17 @@ def records() -> dict[str, Record]:
                 out[iso] = out[iso]._replace(geometry=geom)
             else:
                 out[iso] = Record(iso, r["NAME_RU"], r["NAME_EN"], geom)
-    out.pop("ATA", None)
     return out
+
+
+@functools.cache
+def records() -> dict[str, Record]:
+    return {iso: r for iso, r in _everything().items() if iso != "ATA"}
+
+
+def antarctica() -> BaseGeometry:
+    """Nobody trades there, but a planet without it has a hole at the bottom."""
+    return _everything()["ATA"].geometry
 
 
 def shape(iso3: str) -> BaseGeometry:
@@ -115,21 +126,39 @@ def _cells_in(geom: BaseGeometry, res: int) -> set[str]:
 
 
 @functools.cache
+def tiny(res: int) -> tuple[str, ...]:
+    """Countries smaller than a cell."""
+    return tuple(iso for iso, rec in sorted(records().items()) if not _cells_in(rec.geometry, res))
+
+
+def _lonely_islands(owner: Mapping[str, str], res: int) -> dict[str, str]:
+    """Cells for islands that no cell of their country is near to; without one they would belong to a cell far away."""
+    out: dict[str, str] = {}
+    for iso, rec in sorted(records().items()):
+        if iso in tiny(res):
+            continue
+        for part in sorted(shapely.get_parts(rec.geometry), key=lambda g: -g.area):
+            p = part.representative_point()
+            home = h3.latlng_to_cell(p.y, p.x, res)
+            near = {owner.get(c, out.get(c)) for c in h3.grid_disk(home, 1)}
+            if iso not in near and home not in owner and home not in out:
+                out[home] = iso
+    return out
+
+
+@functools.cache
 def land_cells(res: int) -> tuple[Cell, ...]:
     """Cells ordered by country, then along the Hilbert curve."""
     owner: dict[str, str] = {}
-    tiny = []
     for iso, rec in sorted(records().items()):
-        mine = _cells_in(rec.geometry, res)
-        for c in mine:
+        for c in _cells_in(rec.geometry, res):
             owner.setdefault(c, iso)
-        if not mine:
-            tiny.append(iso)
+    owner |= _lonely_islands(owner, res)
     grey = set().union(*(_cells_in(g, res) for _, g in disputed()))
     held = {iso: sum(o == iso for o in owner.values()) for iso in set(owner.values())}
     grey = {c for c in grey if c in owner and held[owner[c]] > 1}
     reserved: set[str] = set()
-    for iso in tiny:  # a country smaller than a cell still gets one, its own or the nearest free
+    for iso in tiny(res):  # a country smaller than a cell still gets one, its own or the nearest free
         p = shape(iso).representative_point()
         home = h3.latlng_to_cell(p.y, p.x, res)
         k = 0
@@ -153,7 +182,10 @@ def land_cells(res: int) -> tuple[Cell, ...]:
         for c, (la, lo) in zip(ids, latlon)
     ]
     order = sorted(range(len(rows)), key=lambda n: (rows[n].iso3 or "~", curve[n]))
-    return tuple(rows[n] for n in order)
+    south = np.array([p for top in h3.get_res0_cells() for c in h3.cell_to_children(top, res) if (p := h3.cell_to_latlng(c))[0] < -60])
+    # H3 cannot fill a shape around a pole, and the shape itself ends just short of it.
+    ice = sorted(map(tuple, south[shapely.contains_xy(antarctica(), south[:, 1], south[:, 0]) | (south[:, 0] < -86)]))
+    return tuple(rows[n] for n in order) + tuple(Cell(float(la), float(lo), None, IS_ICE) for la, lo in ice)
 
 
 _CELL = np.dtype([("lat", "<i2"), ("lon", "<i2"), ("tag", "<u2")])
@@ -316,10 +348,8 @@ def hexagons(cells: Sequence[Cell], res: int) -> np.ndarray:
     """[n, 2] bytes: direction of the first corner (0..256 = 0..60 degrees, counter-clockwise from east), circumradius."""
     out = np.zeros((len(cells), 2), np.uint8)
     for n, c in enumerate(cells):
-        cos = math.cos(math.radians(c.lat))
         corners = np.array(h3.cell_to_boundary(h3.latlng_to_cell(c.lat, c.lon, res)))
-        east = ((corners[:, 1] - c.lon + 180) % 360 - 180) * cos
-        z = (east + 1j * (corners[:, 0] - c.lat)) * math.pi / 180 * 6371
+        z = Frame(c.lon, c.lat).flat(corners[:, ::-1]) @ (1, 1j)
         # Averaged over the corners as a sixth harmonic, so that no single corner decides.
         turn = np.angle(np.sum((z / np.abs(z)) ** 6)) / (2 * math.pi) % 1
         out[n] = int(turn * 256) % 256, min(255, round(float(np.abs(z).mean()) / HEX_KM[res] * 255))

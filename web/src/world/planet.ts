@@ -1,15 +1,21 @@
 import {
-  BufferGeometry, DataTexture, DynamicDrawUsage, FloatType, Group, InstancedBufferAttribute, InstancedBufferGeometry, Mesh, NearestFilter, RGBAFormat,
+  Color, type Matrix4,  BufferGeometry, DataTexture, DynamicDrawUsage, FloatType, Group, InstancedBufferAttribute, InstancedBufferGeometry, Mesh, NearestFilter, RGBAFormat,
   Vector2, Vector3, Vector4, type Material, type MeshStandardNodeMaterial, type Node,
 } from 'three/webgpu'
 import {
-  abs, acos, attribute, clamp, cos, cross, float, fract, instanceIndex, int, ivec2, min, mix, normalGeometry, normalize, positionGeometry, select, sin,
-  smoothstep, textureLoad, transformNormalToView, uniform, varying, vec3,
+  abs, acos, attribute, clamp, cos, cross, float, fract, int, ivec2, mix, normalGeometry, normalize, positionGeometry, select, sin,
+  smoothstep, textureLoad, transformNormalToView, uniform, varying, vec3, vec4,
 } from 'three/tsl'
 import { EASE_IN, EASE_OUT } from './motion'
-import { KEEL, R, RISE } from './globe'
+import { Crop } from './crop'
+import { capMaterial, lineMaterial, Pen, wallMaterial, type Standing } from './drawn'
+import { R, RISE } from './globe'
 import { HOLE } from './allocate'
+import { ICE } from '../data/load'
 import type { Ground } from './ground'
+import { middles, outline } from './outline'
+import { lid } from './prism'
+import { STYLE } from './style'
 import { goodsMaterial } from './surface'
 import { CHANGE, LONGEST_DELAY, Turnover } from './turnover'
 
@@ -44,7 +50,17 @@ export class Planet {
   readonly object = new Group()
   readonly turnover: Turnover
   private readonly fields: Field[] = []
-  private readonly tiles: Mesh
+  /** width of the lines, and what the pointer is on */
+  readonly pen = new Pen()
+  /** the land without the goods: whole hexagons, cut ones, the sides, the lines */
+  private readonly land: Mesh[]
+  private readonly crop: Crop
+  private readonly missing: Mesh
+  /** whole hexagons: with their sides while ground is missing or rising, otherwise only the tops */
+  private readonly blocks: Mesh
+  private readonly tops: Mesh
+  private holes = false
+  private readonly glow: Mesh
   private readonly own: DataTexture[]
   private readonly change: { data: Float32Array; texture: DataTexture }
   /** heights the cells go to, without the marks of the holes */
@@ -58,22 +74,42 @@ export class Planet {
   private settled = true
 
   constructor(shapes: readonly BufferGeometry[], tile: BufferGeometry, private readonly ground: Ground, groups: Uint8Array, lifts: Float32Array) {
-    const { count, dirs, turns, radii, caps, cells } = ground
+    const { count, dirs, turns, radii, stands, sizes, cells } = ground
     this.turnover = new Turnover(groups)
-    const [where, what] = [table(count), table(count)]
+    const [where, what, spot] = [table(count), table(count), table(count)]
     this.change = table(count)
     this.goals = lifts.slice()
     for (let n = 0; n < count; n++) {
       where.data.set([dirs[n]!.x, dirs[n]!.y, dirs[n]!.z, turns[n]!], n * 4)
-      what.data.set([radii[n]!, caps[n]!, cells.country[n]!, 0], n * 4)
+      what.data.set([radii[n]!, sizes[n]!, cells.country[n]!, cells.status[n] === ICE ? 1 : 0], n * 4)
+      spot.data.set([stands[n]!.x, stands[n]!.y, stands[n]!.z, turns[n]!], n * 4)
       this.change.data.set([lifts[n]!, lifts[n]! + this.open(n), -1e6, -1e6], n * 4)
     }
-    this.own = [where.texture, what.texture, this.change.texture]
-    this.tiles = this.field(tile, null, count)
+    this.own = [where.texture, what.texture, this.change.texture, spot.texture]
+    const whole = new InstancedBufferAttribute(Float32Array.from(ground.whole, (n) => n * 4), 1)
+    const { caps, lines, sides } = outline(ground.land, ground.radii)
+    const stand = (cell: Node<'int'>, dir?: Node<'vec3'>) => this.stand(cell, 0, dir)
+    const drawn = (shape: BufferGeometry, material: Material, order = 0) => {
+      const mesh = new Mesh(shape, material)
+      mesh.frustumCulled = false
+      mesh.receiveShadow = true
+      mesh.renderOrder = order
+      this.object.add(mesh)
+      return mesh
+    }
+    this.crop = new Crop(lines, middles(lines, dirs), ['aEnds', 'aEdge'])
+    this.missing = drawn(sides, wallMaterial(stand, this.pen))
+    this.glow = drawn(lines, lineMaterial(stand, this.pen, 'glow'), 1)
+    this.blocks = this.field(tile, whole, ground.whole.length)
+    this.tops = this.field(lid(tile), whole, ground.whole.length)
+    this.land = [
+      this.blocks, this.tops, drawn(caps, capMaterial(stand, this.pen)), drawn(lines, wallMaterial(stand, this.pen)),
+      drawn(lines, lineMaterial(stand, this.pen, 'casing'), 2), drawn(lines, lineMaterial(stand, this.pen, 'line'), 3), this.missing, this.glow,
+    ]
     shapes.forEach((shape, group) => {
       const list = new InstancedBufferAttribute(new Float32Array(count), 1)
       list.setUsage(DynamicDrawUsage)
-      this.fields.push({ group, mesh: this.field(shape, list, 0), cells: list })
+      this.fields.push({ group, mesh: this.field(shape, list, 0, true), cells: list })
     })
     this.list()
   }
@@ -83,6 +119,21 @@ export class Planet {
     this.uWave.value = time
     this.uCentre.value.copy(centre)
     this.object.visible = time > 0
+    this.sides(time < 1)
+  }
+
+  /** Tells where the camera is; `lens` takes places on the planet to the window. */
+  look(eye: Vector3, lens: Matrix4): void {
+    this.crop.look(eye, lens)
+  }
+
+  private rising = true
+  /** Shows the sides of the ground when they can be seen. */
+  private sides(rising = this.rising): void {
+    this.rising = rising
+    this.blocks.visible = rising || this.holes
+    this.tops.visible = !this.blocks.visible
+    this.missing.visible = this.holes
   }
 
   /** Leaves out the cells of up to three countries that are drawn on their own; `left` is the share still seen. */
@@ -119,6 +170,8 @@ export class Planet {
   /** True while something is still changing. */
   step(now: number): boolean {
     this.uNow.value = now
+    const { x: _, y: first, w: second } = this.pen.hot.value
+    this.glow.visible = Math.max(first, second) > 0.005
     if (this.settled) return false
     if (now < Math.max(this.turnover.end, 0) + 0.1) return true
     this.turnover.settle(this.turnover.to)
@@ -128,10 +181,13 @@ export class Planet {
   }
 
   dispose(): void {
-    for (const { mesh } of [...this.fields, { mesh: this.tiles }]) {
+    const own = this.land.slice(2)
+    for (const mesh of [...this.fields.map((f) => f.mesh), ...this.land]) {
       // The models belong to everybody, only the lists are this planet's own.
-      for (const k of ['position', 'normal', 'paint', 'surface']) mesh.geometry.deleteAttribute(k)
-      mesh.geometry.setIndex(null)
+      if (!own.includes(mesh)) {
+        for (const k of ['position', 'normal', 'paint', 'surface']) mesh.geometry.deleteAttribute(k)
+        mesh.geometry.setIndex(null)
+      }
       mesh.geometry.dispose()
       ;(mesh.material as Material).dispose()
     }
@@ -147,13 +203,17 @@ export class Planet {
       const list = lists[group]
       if (list) list[filled[group]!++] = cell * 4 + role
     }
+    let holes = false
     for (let n = 0; n < to.length; n++) {
+      holes ||= from[n] === HOLE || to[n] === HOLE
       if (from[n] === to[n]) add(to[n]!, n, STANDS)
       else {
         add(from[n]!, n, LEAVES)
         add(to[n]!, n, COMES)
       }
     }
+    this.holes = holes
+    this.sides()
     for (const { group, mesh, cells } of this.fields) {
       const count = filled[group]!
       ;(mesh.geometry as InstancedBufferGeometry).instanceCount = count
@@ -169,63 +229,74 @@ export class Planet {
     return OPEN * ((from[cell] === HOLE ? 1 : 0) + (to[cell] === HOLE ? 2 : 0))
   }
 
-  private field(shape: BufferGeometry, list: InstancedBufferAttribute | null, count: number): Mesh {
+  private field(shape: BufferGeometry, list: InstancedBufferAttribute, count: number, goods = false): Mesh {
     const g = new InstancedBufferGeometry()
     for (const k of ['position', 'normal', 'paint', 'surface']) g.setAttribute(k, shape.getAttribute(k))
     g.setIndex(shape.index)
     g.instanceCount = count
-    if (list) g.setAttribute('aCell', list)
-    const code = list ? attribute<'float'>('aCell', 'float') : float(instanceIndex).mul(4)
+    g.setAttribute('aCell', list)
+    const code = attribute<'float'>('aCell', 'float')
     const cell = int(code.div(4).add(0.01).floor())
-    const m = goodsMaterial(fract(float(cell).mul(0.61803)), false)
-    this.place(m, cell as unknown as Node<'int'>, list ? (code.sub(float(cell).mul(4)) as unknown as Float) : null)
+    const m = goodsMaterial(goods ? fract(float(cell).mul(0.61803)) : float(0.4), false)
+    this.place(m, cell as unknown as Node<'int'>, goods ? (code.sub(float(cell).mul(4)) as unknown as Float) : null)
     const mesh = new Mesh(g, m)
     mesh.frustumCulled = false
-    mesh.castShadow = !!list
+    mesh.castShadow = goods
     mesh.receiveShadow = true
     this.object.add(mesh)
     return mesh
   }
 
-  private place(m: MeshStandardNodeMaterial, cell: Node<'int'>, role: Float | null): void {
-    const at = ivec2(cell.mod(WIDTH), cell.div(WIDTH))
-    const [where, what, change] = this.own.map((t) => textureLoad(t, at)) as unknown as [Node<'vec4'>, Node<'vec4'>, Node<'vec4'>]
-    const dir = where.xyz
+  /** `at`: 0 = the centre of the cell, 1 = where its goods stand. */
+  private stand(cell: Node<'int'>, at: 0 | 1, beside?: Node<'vec3'>): Standing & { what: Node<'vec4'>; turn: Float; phase: Float } {
+    const texel = ivec2(cell.mod(WIDTH), cell.div(WIDTH))
+    const [where, what, change] = [this.own[at ? 3 : 0]!, this.own[1]!, this.own[2]!].map((t) => textureLoad(t, texel)) as unknown as [Node<'vec4'>, Node<'vec4'>, Node<'vec4'>]
+    const dir = beside ?? where.xyz
     const east = normalize(cross(vec3(0, 0, 1), dir))
     const south = cross(east, dir)
 
     // The same formula as waveUp() in globe.ts.
     const far = acos(clamp(dir.dot(this.uCentre), -1, 1)).div(Math.PI)
-    const t = clamp(this.uWave.sub(far.mul(1 - RISE)).div(RISE), 0, 1)
-    const up = float(1).sub(float(1).sub(t.pow(EASE_IN)).pow(EASE_OUT))
+    const time = clamp(this.uWave.sub(far.mul(1 - RISE)).div(RISE), 0, 1)
+    const up = float(1).sub(float(1).sub(time.pow(EASE_IN)).pow(EASE_OUT)) as Float
     const open = change.y.div(OPEN).floor()
     const lift = mix(change.x, change.y.sub(open.mul(OPEN)), smoothstep(0, 1, this.uNow.sub(change.z).div(LIFT)))
-    const apart = this.uApart
-    const left = select(what.z.equal(apart.x), apart.y, float(1)).mul(select(what.z.equal(apart.z), apart.w, float(1))).mul(select(what.z.equal(this.uThird.x), this.uThird.y, float(1)))
+    // The same formulas as sizeAt() and groundAt() in turnover.ts.
+    const phase = clamp(this.uNow.sub(change.w).div(CHANGE), 0, 1) as Float
+    const hole = select(phase.lessThan(0.5), open.mod(2), open.div(2).floor())
+    const gone = smoothstep(0, 1, abs(float(1).sub(phase.mul(2)))).mul(hole)
+    const foot = mix(float(R - 9), lift.add(R).add(this.pen.heat(what.z as Float).mul(STYLE.hot.lift)), up).sub(gone.mul(gone).mul(FALL)) as Float
+    const shown = mix(float(R - STYLE.sea.depth - 1.5), foot, this.pen.over(dir as never)) as Float
+    return { dir, east, south, foot: shown, ice: what.w, whole: float(1).sub(gone) as Float, country: what.z as Float, what, turn: where.w as Float, up, phase } as never
+  }
 
-    const [c, s] = [cos(where.w), sin(where.w)]
+  private place(m: MeshStandardNodeMaterial, cell: Node<'int'>, role: Float | null): void {
+    const { dir, east, south, foot, ice, whole, country, what, turn, up, phase } = this.stand(cell, role ? 1 : 0)
+    const [c, s] = [cos(turn), sin(turn)]
     const turned = (v: typeof positionGeometry) => vec3(v.x.mul(c).add(v.z.mul(s)), v.y, v.z.mul(c).sub(v.x.mul(s)))
     const p = turned(positionGeometry)
     const n = turned(normalGeometry as typeof positionGeometry)
 
-    let size = what.x.mul(up).mul(left) as Float
-    let foot = mix(float(R - 9), lift.add(R), up) as Float
-    let y = p.y.mul(min(lift.add(KEEL), what.y)).mul(up) as Float
-    // The same formulas as sizeAt() and groundAt() in turnover.ts.
-    const phase = clamp(this.uNow.sub(change.w).div(CHANGE), 0, 1)
-    if (!role) {
-      const hole = select(phase.lessThan(0.5), open.mod(2), open.div(2).floor())
-      const gone = smoothstep(0, 1, abs(float(1).sub(phase.mul(2)))).mul(hole)
-      size = size.mul(float(1).sub(gone)) as Float
-      foot = foot.sub(gone.mul(gone).mul(FALL)) as Float
-    } else {
+    let [size, height, y] = [what.x.mul(up).mul(whole).mul(foot.div(R)) as Float, foot, p.y.mul(1.5).mul(up) as Float]
+    if (role) {
+      const apart = this.uApart
+      const left = select(country.equal(apart.x), apart.y, float(1)).mul(select(country.equal(apart.z), apart.w, float(1))).mul(select(country.equal(this.uThird.x), this.uThird.y, float(1)))
       const seen = select(role.lessThan(0.5), float(1), select(role.lessThan(1.5), phase.lessThan(0.5).select(float(1), float(0)), phase.lessThan(0.5).select(float(0), float(1))))
-      const whole = smoothstep(0, 1, abs(float(1).sub(phase.mul(2)))).mul(seen)
-      foot = foot.sub(float(1).sub(whole).mul(what.x).mul(0.8)) as Float
-      size = size.mul(whole) as Float
+      const there = smoothstep(0, 1, abs(float(1).sub(phase.mul(2)))).mul(seen)
+      height = foot.sub(float(1).sub(there).mul(what.y).mul(0.8)) as Float
+      size = what.y.mul(up).mul(left).mul(there) as Float
       y = p.y.mul(size) as Float
     }
-    m.positionNode = east.mul(p.x.mul(size)).add(south.mul(p.z.mul(size))).add(dir.mul(foot.add(y)))
+    m.positionNode = east.mul(p.x.mul(size)).add(south.mul(p.z.mul(size))).add(dir.mul(height.add(y)))
     m.normalNode = varying(transformNormalToView(east.mul(n.x).add(dir.mul(n.y)).add(south.mul(n.z)))).normalize()
+    const light = varying(this.pen.light(country))
+    const ground = new Color(STYLE.ground.colour)
+    const calm = this.pen.map.mul(float(1).sub(this.pen.near)).mul(role ? STYLE.ground.calm : 0)
+    const own = m.colorNode as Node<'vec4'>
+    const snow = new Color(STYLE.ground.ice)
+    const bare = role ? own.xyz : mix(own.xyz, vec3(snow.r, snow.g, snow.b), varying(ice))
+    // A mirror as large as a country would drown its colour, so on the map everything shines softly.
+    m.roughnessNode = mix(m.roughnessNode as Float, (m.roughnessNode as Float).max(STYLE.ground.dull), this.pen.map)
+    m.colorNode = vec4(mix(bare, vec3(ground.r, ground.g, ground.b), calm).mul(light), own.w)
   }
 }

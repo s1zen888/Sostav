@@ -1,16 +1,20 @@
 import { readFileSync } from 'node:fs'
 import { Ray, Vector3 } from 'three'
 import { beforeAll, expect, test, vi } from 'vitest'
-import { loadCells, loadHex, type Cells } from '../src/data/load'
+import { loadCells, loadHex, loadLand, loadMeta, NO_COUNTRY, type Cells, type Land } from '../src/data/load'
 import { itemAt, Picker } from '../src/view/pick'
 import { direction, KM, R } from '../src/world/globe'
 
 let cells: Cells
 let radii: Float32Array
+let land: Land
+let names: string[]
 beforeAll(async () => {
   vi.stubGlobal('fetch', async (url: string) => new Response(readFileSync(`public/${url.slice(2)}`)))
   cells = await loadCells(4)
   const hex = await loadHex(4)
+  land = await loadLand(4)
+  names = (await loadMeta()).countries.map((c) => c.iso3)
   radii = Float32Array.from({ length: cells.count }, (_, n) => (hex[n * 2 + 1]! / 255) * 40 * KM)
 })
 
@@ -59,7 +63,7 @@ test('a slanting ray stops at a high terrace, not at the ground behind it', () =
 })
 
 test('a thousand questions take less than 20 ms', () => {
-  const picker = new Picker(cells, Float32Array.from({ length: cells.count }, (_, n) => (n * 0.37) % 7), radii)
+  const picker = new Picker(cells, Float32Array.from({ length: cells.count }, (_, n) => (n * 0.37) % 7), radii, land)
   const rays = Array.from({ length: 1000 }, (_, k) => {
     const eye = new Vector3(0, 0, 480)
     return new Ray(eye, new Vector3(Math.cos(k) * 0.21 * Math.sqrt(k / 1000), Math.sin(k) * 0.21 * Math.sqrt(k / 1000), -1).normalize())
@@ -70,6 +74,23 @@ test('a thousand questions take less than 20 ms', () => {
     return performance.now() - from
   }
   expect(Math.min(once(), once(), once(), once())).toBeLessThan(20)
+})
+
+test('near a border the drawn outline decides, not the hexagon', () => {
+  const picker = new Picker(cells, new Float32Array(cells.count).fill(0.5), radii, land)
+  const who = (lon: number, lat: number) => {
+    const d = direction(lon, lat)
+    const n = picker.cell(new Ray(d.clone().multiplyScalar(R + 300), d.clone().negate()))
+    return n === null ? null : cells.country[n] === NO_COUNTRY ? '-' : names[cells.country[n]!]
+  }
+  // Both banks of the Rhine, both sides of the 49th parallel, the heel of Italy, an island far from its country, the open sea.
+  expect([who(7.65, 48.6), who(7.95, 48.6)]).toEqual(['FRA', 'DEU'])
+  expect([who(-105, 48.93), who(-105, 49.07)]).toEqual(['USA', 'CAN'])
+  expect([who(18.3, 40.1), who(18.9, 40.1)]).toEqual(['ITA', null])
+  expect([who(-9.6, 38.7), who(-9.2, 38.8)]).toEqual([null, 'PRT'])
+  expect([who(-109.35, -27.1), who(179.9, 71.2), who(-179.5, 71.2)]).toEqual(['CHL', 'RUS', 'RUS'])
+  expect(who(103.8, 1.35)).toBe('SGP')
+  expect(who(0, -89.9)).toBe('-')
 })
 
 test('the item under the pointer', () => {

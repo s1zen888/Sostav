@@ -1,7 +1,7 @@
-import { color, float, fog, mix, positionView, screenUV, smoothstep, uniform, vec2 } from 'three/tsl'
-import { Group, Matrix4, Raycaster, Vector2, Vector3, type PerspectiveCamera, type WebGPURenderer } from 'three/webgpu'
+import { color, float, fog, mix, positionView, screenSize, screenUV, smoothstep, uniform, vec2 } from 'three/tsl'
+import { Group, MathUtils, Matrix4, Raycaster, Vector2, Vector3, type PerspectiveCamera, type WebGPURenderer } from 'three/webgpu'
 import type { Library } from '../data/library'
-import { loadOrder, loadPop, NO_COUNTRY, rowOf, type Composition, type Direction, type Meta } from '../data/load'
+import { loadDepths, loadOrder, loadPop, NO_COUNTRY, rowOf, type Composition, type Depths, type Direction, type Meta } from '../data/load'
 import { createLens, type Lens } from '../engine/lens'
 import { LOOKS, TOP, type Look } from '../engine/quality'
 import type { Stage } from '../engine/stage'
@@ -12,7 +12,7 @@ import { GROUPS, type Outcome } from '../what/reckon'
 import type { Reckoner } from '../what/reckoner'
 import { itemAt, Picker } from '../view/pick'
 import { Spring } from '../view/spring'
-import { apart, Pilot } from '../view/view'
+import { apart, NEAREST, Pilot } from '../view/view'
 import { HOLE } from './allocate'
 import { damp } from './motion'
 import { Country, createPaints, lay, type Goods } from './country'
@@ -25,6 +25,8 @@ import { loadDetail, loadShapes, type Shapes } from './models'
 import { deepest } from './places'
 import { Planet } from './planet'
 import { prism } from './prism'
+import { grain, Sea, SUN } from './sea'
+import { STYLE } from './style'
 import { CHANGE, LONGEST_DELAY } from './turnover'
 
 /** The country of the opening shot. */
@@ -107,7 +109,15 @@ export class World {
   size: [number, number] = [innerWidth, innerHeight]
   private live: Live[] = []
   private readonly globe = new Group()
-  private readonly tile = prism(-1, 0, '#b9b3a4', 0, 0.85)
+  private readonly tile = prism(-1, 0, STYLE.ground.colour, 0, STYLE.ground.rough)
+  private readonly sea: Sea
+  /** how much of the background is the space around the planet, and where in the picture the planet is */
+  private readonly uSpace = uniform(0)
+  private readonly uMiddle = uniform(new Vector2(0.5, 0.5))
+  /** the reader has asked for less motion */
+  private readonly calm: boolean
+  /** the country under the pointer, and the one before it */
+  private readonly hot = [0, 1].map(() => ({ country: -1, heat: new Spring(0) }))
   private readonly fogRange = uniform(new Vector2(1e4, 2e4))
   private readonly hero = new Vector3(0, R, 0)
   private look: Look = LOOKS[TOP]!
@@ -134,26 +144,28 @@ export class World {
   private dirty = true
   private readonly asked = new Set<number>()
 
-  private constructor(renderer: WebGPURenderer, private readonly stage: Stage, private readonly camera: PerspectiveCamera, private readonly kit: Kit, private ground: Ground, private trade: Trade, start: State) {
+  private constructor(private readonly renderer: WebGPURenderer, private readonly stage: Stage, private readonly camera: PerspectiveCamera, private readonly kit: Kit, private ground: Ground, private trade: Trade, start: State, depths: Depths) {
     this.lens = createLens(renderer, stage.scene, camera)
     this.home = this.index(HOME)!
     const at = kit.meta.countries[this.index(start.country) ?? this.home]!.slot!
     this.pilot = new Pilot({ lon: at.lon, lat: at.lat, u: 1, zoom: 1 })
     this.rigs = [0, 1, 2].map(() => new Country(kit.shapes.country, this.tile, this.paints))
     this.globe.matrixAutoUpdate = false
-    this.flows = new Flows(kit.shapes.country, matchMedia('(prefers-reduced-motion: reduce)').matches)
+    this.calm = this.pilot.calm = matchMedia('(prefers-reduced-motion: reduce)').matches
+    this.flows = new Flows(kit.shapes.country, this.calm)
     this.globe.add(...this.rigs.map((r) => r.object), this.flows.object)
+    this.sea = new Sea(depths, this.globe)
     this.settlePlanet()
     stage.scene.add(this.globe)
     this.atmosphere()
   }
 
   static async load(renderer: WebGPURenderer, stage: Stage, camera: PerspectiveCamera, meta: Meta, library: Library, reckoner: Reckoner, start: State, grid: 3 | 4): Promise<World> {
-    const [orders, people, shapes, ground, comp] = await Promise.all([
-      loadOrder(meta), loadPop(meta), loadShapes(meta.groups.map((g) => g.id)), Ground.load(grid, meta), library.comp(start.direction, start.year),
+    const [orders, people, shapes, ground, comp, depths] = await Promise.all([
+      loadOrder(meta), loadPop(meta), loadShapes(meta.groups.map((g) => g.id)), Ground.load(grid, meta), library.comp(start.direction, start.year), loadDepths(),
     ])
     const kit = { meta, library, reckoner, orders, people, shapes }
-    const world = new World(renderer, stage, camera, kit, ground, trade(kit, ground, comp, start.direction, start.year, null), start)
+    const world = new World(renderer, stage, camera, kit, ground, trade(kit, ground, comp, start.direction, start.year, null), start, depths)
     if (start.mode === 'story') await world.openStory()
     else await world.show(start, true)
     return world
@@ -309,7 +321,7 @@ export class World {
   step(now: number, dt: number): boolean {
     this.now = now
     const seating = this.live.flatMap((l) => Object.values(l.seat))
-    const springs = [this.lifted, this.paired, this.sunk, ...seating]
+    const springs = [this.lifted, this.paired, this.sunk, ...this.hot.map((h) => h.heat), ...seating]
     let moving = !this.pilot.resting || springs.some((s) => !s.resting)
     springs.forEach((s) => s.step(dt))
     this.pilot.step(dt)
@@ -411,6 +423,21 @@ export class World {
     return Math.min(1, Math.max(0, closer / 0.5, aside))
   }
 
+  /** Lights up the outline of a country on the planet; null = none. */
+  light(country: number | null): void {
+    const seconds = this.calm ? 1e-3 : STYLE.hot.seconds
+    const mine = this.hot.find((h) => h.country === country)
+    for (const h of this.hot) if (h !== mine) h.heat.to(0, seconds)
+    if (country === null) return
+    const h = mine ?? this.hot.reduce((a, b) => (b.heat.value < a.heat.value ? b : a))
+    if (!mine) {
+      h.country = country
+      h.heat.set(0)
+    }
+    h.heat.to(1, seconds)
+    this.dirty = true
+  }
+
   /** Lifts all items of one group of the raised country. */
   focus(group: number | null): void {
     for (const l of this.live) l.rig.focus = l.leaving ? null : group
@@ -457,6 +484,7 @@ export class World {
   dispose(): void {
     this.stage.scene.remove(this.globe)
     this.planet.dispose()
+    this.sea.dispose()
     this.rigs.forEach((r) => r.dispose())
     this.flows.dispose()
     this.paints.coarse.dispose()
@@ -548,7 +576,7 @@ export class World {
     }
     this.planet = new Planet(this.kit.shapes.planet, this.tile, this.ground, this.trade.groups, this.trade.lifts)
     this.planet.step(this.now)
-    this.picker = new Picker(this.ground.cells, this.trade.lifts, this.ground.radii)
+    this.picker = new Picker(this.ground.cells, this.trade.lifts, this.ground.radii, this.ground.land)
     this.globe.add(this.planet.object)
   }
 
@@ -634,12 +662,21 @@ export class World {
 
   /** Far things sink into the colour of the water, so the near side of the planet reads first. */
   private atmosphere(): void {
-    const water = color('#0e5a5e')
+    const water = color(STYLE.water)
     const range = this.fogRange
     const depth = positionView.length()
     this.stage.scene.fogNode = fog(water, smoothstep(range.x, range.y, depth).mul(0.93))
     const lit = smoothstep(float(1.05), float(0), screenUV.sub(vec2(0.3, 0.12)).length())
-    this.stage.scene.backgroundNode = mix(water.mul(0.8), water.mul(1.28), lit)
+    // Around the planet it is darker, with some light behind it.
+    const [edge, middle] = STYLE.space
+    const wide = screenUV.sub(this.uMiddle).mul(vec2(screenSize.x.div(screenSize.y), 1)).length()
+    const space = mix(color(middle), color(edge), smoothstep(0.2, 1.15, wide))
+    this.stage.scene.backgroundNode = mix(mix(water.mul(0.8), water.mul(1.28), lit), space, this.uSpace).add(grain())
+  }
+
+  /** Pixels of the picture per CSS pixel. */
+  private pixels(): number {
+    return this.renderer.getPixelRatio()
   }
 
   private shot() {
@@ -661,7 +698,7 @@ export class World {
   /** Arranges the camera, the light and the goods for the present view. */
   private place(dt: number): void {
     const { camera, stage } = this
-    const { lon, lat, u } = this.pilot.view
+    const { lon, lat, u, zoom } = this.pilot.view
     this.globe.matrix.copy(globeTurn(lon, lat))
     this.globe.updateMatrixWorld(true)
     const s = this.shot()
@@ -680,6 +717,19 @@ export class World {
     const centre = placeOf(lon, lat)
     const viewer = s.position.clone().applyMatrix4(this.globe.matrix.clone().transpose())
     this.planet.setWave(wave(u), centre)
+    this.sea.show(Math.min(1, wave(u) / 0.4))
+    const { pen } = this.planet
+    pen.size.value.set(this.size[0], this.size[1]).multiplyScalar(this.pixels())
+    // Lines belong to the size of the planet in the window: finer on a phone, a little bolder on a large screen.
+    const whole = (this.size[1] / 2 / Math.tan((s.fov * Math.PI) / 360)) * (R / (R + (reach - R) * zoom))
+    pen.pixel.value = this.pixels() * MathUtils.clamp(whole / STYLE.lines.planet, STYLE.lines.least, STYLE.lines.most)
+    pen.map.value = this.uSpace.value = MathUtils.smoothstep(u, 0.72, 0.98)
+    this.uMiddle.value.set(0.5 + s.shift[0], 0.5 + s.shift[1])
+    pen.near.value = Math.log(Math.max(1, zoom)) / Math.log(NEAREST)
+    pen.eye.value.copy(viewer)
+    camera.updateMatrixWorld()
+    this.planet.look(viewer, new Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(this.globe.matrix))
+    pen.hot.value.set(this.hot[0]!.country, this.hot[0]!.heat.value, this.hot[1]!.country, this.hot[1]!.heat.value)
     this.planet.setApart(this.live.map((l) => ({ country: l.rig.country, left: l.rig.left(l.rise.value) })))
     this.rigs.forEach((rig) => (rig.object.visible = this.live.some((l) => l.rig === rig)))
     const plate = this.plateTurn()
@@ -695,7 +745,7 @@ export class World {
     // On the planet the light comes over the viewer's left shoulder; on the plate it rakes across the goods.
     const late = Math.min(1, Math.max(0, (u - 0.5) / 0.35))
     const size = Math.min(118, Math.max(7, s.focus * 0.62))
-    const dir = new Vector3(-0.75, 0.78, 0.42).lerp(new Vector3(-0.86, 0.46, -0.34), late).normalize()
+    const dir = new Vector3(-0.75, 0.78, 0.42).lerp(new Vector3(...SUN), late).normalize()
     const { sun } = stage
     // Taking the shadow away from the sun would compile every material anew, so from afar it is only faded out and not redrawn.
     const shaded = this.look.planetShadow || u < 0.62 || this.rehearsing
