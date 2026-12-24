@@ -1,0 +1,92 @@
+import { readFileSync } from 'node:fs'
+import { expect, test, vi } from 'vitest'
+import type { Meta } from '../src/data/load'
+import { follow, fromQuery, START, Store, toQuery, type Page, type State } from '../src/state/state'
+
+const meta = JSON.parse(readFileSync('public/data/meta.json', 'utf8')) as Meta
+const known = meta.countries.filter((c) => c.slot)
+
+test('a link brings back the same view', () => {
+  let seed = 7
+  const below = (n: number) => (seed = (seed * 48271) % 2147483647) % n
+  for (let k = 0; k < 200; k++) {
+    const s: State = {
+      mode: 'map',
+      country: below(5) ? known[below(known.length)]!.iso3 : null,
+      year: 1995 + below(30),
+      direction: below(2) ? 'sells' : 'buys',
+    }
+    expect(fromQuery(toQuery(s), meta)).toEqual(s)
+  }
+})
+
+test('links are short, and the story has none', () => {
+  expect(toQuery(START)).toBe('')
+  expect(fromQuery('', meta)).toEqual(START)
+  expect(toQuery({ mode: 'map', country: 'UZB', year: 2010, direction: 'buys' })).toBe('?c=UZB&y=2010&d=buys')
+  expect(toQuery({ mode: 'map', country: 'UZB', year: 2024, direction: 'sells' })).toBe('?c=UZB')
+})
+
+test('a broken link opens the planet, not an error', () => {
+  const planet = { mode: 'map', country: null, year: 2024, direction: 'sells' }
+  expect(fromQuery('?c=ZZZ&y=1800&d=x', meta)).toEqual(planet)
+  expect(fromQuery('?y=2010.5', meta)).toEqual(planet)
+  expect(fromQuery('?c=%E0%A4%A', meta)).toEqual(planet)
+  expect(fromQuery('?c=uzb', meta).country).toBe('UZB')
+  const unplaced = meta.countries.find((c) => !known.some((k) => k.iso3 === c.iso3))!
+  expect(fromQuery(`?c=${unplaced.iso3}`, meta)).toEqual(planet)
+  expect(fromQuery('?q=2&gl=webgl', meta)).toEqual(START)
+})
+
+test('the store tells about changes only', () => {
+  const store = new Store(START)
+  const heard = vi.fn()
+  const off = store.subscribe(heard)
+  store.set({ year: 2024 })
+  expect(heard).not.toHaveBeenCalled()
+  store.set({ year: 2010, mode: 'map' })
+  expect(heard).toHaveBeenCalledExactlyOnceWith({ ...START, mode: 'map', year: 2010 }, START)
+  off()
+  store.set({ year: 2011 })
+  expect(heard).toHaveBeenCalledOnce()
+  expect(store.get().year).toBe(2011)
+})
+
+test('a change made while listeners are being told reaches everybody in order', () => {
+  const store = new Store(START)
+  const years: number[] = []
+  store.subscribe((now) => now.year === 2010 && store.set({ year: 2011 }))
+  store.subscribe((now, was) => years.push(was.year, now.year))
+  store.set({ year: 2010 })
+  expect(years).toEqual([2024, 2010, 2010, 2011])
+})
+
+/** The part of a browser window that holds the address. */
+function fakePage(search: string): Page & { entries: string[]; back(): void } {
+  const entries = [search]
+  let at = 0
+  let popped = () => {}
+  return {
+    entries,
+    location: { get search() { return entries[at]! }, pathname: '/Sostav/' },
+    history: {
+      replaceState: (_: unknown, __: string, url: string) => { entries[at] = url.replace('/Sostav/', '') },
+      pushState: (_: unknown, __: string, url: string) => { entries.splice(++at, Infinity, url.replace('/Sostav/', '')) },
+    },
+    addEventListener: (_: 'popstate', f: () => void) => { popped = f },
+    back: () => { at--; popped() },
+  }
+}
+
+test('back returns to the country before', () => {
+  const page = fakePage('?c=UZB&gl=webgl')
+  const store = new Store(fromQuery(page.location.search, meta))
+  follow(store, meta, page)
+  store.set({ year: 2003 })
+  store.set({ country: 'AGO' })
+  store.set({ direction: 'buys' })
+  expect(page.entries).toEqual(['?c=UZB&y=2003&gl=webgl', '?c=AGO&y=2003&d=buys&gl=webgl'])
+  page.back()
+  expect(store.get()).toEqual({ mode: 'map', country: 'UZB', year: 2003, direction: 'sells' })
+  expect(page.entries).toHaveLength(2)
+})
