@@ -7,7 +7,7 @@ from pipeline.build import build, read_comp
 from pipeline.geo import NO_COUNTRY, read_cells
 from pipeline.tests.conftest import RAW
 
-POP = {"UZB": 36e6, "TWN": 23e6}
+POP = {"UZB": {1995: 22e6, 1996: 36e6}, "TWN": {1996: 23e6}}
 
 
 @pytest.fixture(scope="module")
@@ -67,3 +67,9 @@ def test_slot_files(web, meta):
     assert xy.shape == (1000, 2) and np.abs(xy).max() > 0.99
     slot = by_iso(meta, "UZB")[1]["slot"]
     assert slot["km"] == pytest.approx(709, abs=2) and 55 < slot["lon"] < 73
+
+
+def test_population_by_year(web, meta):
+    pop = np.fromfile(web / "pop.bin", "<f4").reshape(len(meta["countries"]), 2)
+    assert pop[by_iso(meta, "UZB")[0]].tolist() == [22e6, 36e6]
+    assert np.isnan(pop[by_iso(meta, "TWN")[0], 0]) and np.isnan(pop[by_iso(meta, "DEU")[0]]).all()
