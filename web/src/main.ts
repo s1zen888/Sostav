@@ -11,7 +11,7 @@ import { follow, fromQuery, START, Store, type State } from './state/state'
 import { gestures } from './view/gestures'
 import { damp, ease } from './world/motion'
 import App from './ui/App.svelte'
-import { World, type Hit } from './world/world'
+import { World, type Ends, type Hit } from './world/world'
 
 const root = document.documentElement
 const holder = document.querySelector<HTMLElement>('#stage')!
@@ -60,13 +60,15 @@ interface Known { meta: Meta; store: Store; library: Library }
 /** What lies under the pointer, and how much of the land lies under the words. */
 const hit = writable<Hit | null>(null)
 const crowded = writable(0)
+/** Where the partners of the raised country get their names. */
+const ends = writable<Ends | null>(null)
 
 async function choice(): Promise<Known> {
   const meta = await loadMeta()
   const store = new Store(fromQuery(location.search, meta))
   follow(store, meta, window)
   const library = new Library(meta)
-  mount(App, { target: document.querySelector('#ui')!, props: { meta, store, library, hit, crowded } })
+  mount(App, { target: document.querySelector('#ui')!, props: { meta, store, library, hit, crowded, ends } })
   return { meta, store, library }
 }
 
@@ -210,6 +212,7 @@ async function boot(life: AbortController): Promise<void> {
     show(u)
   }
   life.signal.addEventListener('abort', store.subscribe((_, was) => void turn(was).catch(() => {})))
+  for (const sign of ['pointermove', 'pointerdown', 'wheel', 'keydown'] as const) addEventListener(sign, () => world.wake(), { passive: true, signal: life.signal })
   let pointer: [number, number] | null = null
   let under = ''
   /** Tells the words what the pointer is on. */
@@ -267,6 +270,7 @@ async function boot(life: AbortController): Promise<void> {
       if (!moved && !stale) return
       point()
       crowded.set(world.crowded)
+      ends.set(world.ends)
     }
     const measured = moved && ++moving % 6 === 0
     stale = false

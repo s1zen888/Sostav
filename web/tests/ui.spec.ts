@@ -92,3 +92,31 @@ test('words are in the page before the scene is', async ({ request }) => {
   expect(html).toMatch(/<h1[^>]*>[\s\S]*Из чего[\s\S]*сделаны[\s\S]*страны[\s\S]*<\/h1>/)
   expect(html).toContain('name="description"')
 })
+
+test('the partners of a country are named, and a name leads to that country', async ({ page }) => {
+  await open(page, 'c=UZB')
+  const russia = page.locator('.routes').getByRole('button', { name: /^Россия/ })
+  await expect(russia).toHaveText(/^Россия \d+(,\d)?%$/)
+  await russia.click()
+  await expect(page.getByRole('heading', { name: 'Россия' })).toBeVisible()
+  await expect(page.locator('.routes').getByRole('button', { name: /^Китай/ })).toBeVisible()
+})
+
+test('the goods on their way stop when nobody is there and go on at the first move', async ({ page }) => {
+  await open(page, 'c=UZB')
+  await expect(page.locator('.routes button').first()).toBeVisible()
+  const drawn = () =>
+    page.evaluate(async () => {
+      const { info } = (window as unknown as { sostav: { renderer: { info: { render: { calls: number } } } } }).sostav.renderer
+      const from = info.render.calls
+      await new Promise((r) => setTimeout(r, 400))
+      return info.render.calls - from
+    })
+  expect(await drawn()).toBeGreaterThan(5)
+  await page.evaluate(() => ((window as unknown as { sostav: { world: { flows: { idle: number } } } }).sostav.world.flows.idle = 20))
+  await page.waitForTimeout(3500)
+  expect(await drawn()).toBe(0)
+  await page.mouse.move(300, 300)
+  await page.waitForTimeout(300)
+  expect(await drawn()).toBeGreaterThan(5)
+})

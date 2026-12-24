@@ -3,15 +3,16 @@
   import type { Library } from '../data/library'
   import { DISPUTED, NO_DATA, rowOf, type Composition, type Meta, type Partner } from '../data/load'
   import { START, type State, type Store } from '../state/state'
-  import type { Hit } from '../world/world'
+  import type { Ends, Hit } from '../world/world'
   import Controls from './Controls.svelte'
   import Hover from './Hover.svelte'
   import Name from './Name.svelte'
+  import Routes from './Routes.svelte'
   import Search from './Search.svelte'
   import Years from './Years.svelte'
   import { facts, mainGood, money, nameOf, share, type Facts } from './words'
 
-  let { meta, store, library, hit, crowded }: { meta: Meta; store: Store; library: Library; hit: Readable<Hit | null>; crowded: Readable<number> } = $props()
+  let { meta, store, library, hit, crowded, ends }: { meta: Meta; store: Store; library: Library; hit: Readable<Hit | null>; crowded: Readable<number>; ends: Readable<Ends | null> } = $props()
 
   // svelte-ignore state_referenced_locally
   let s: State = $state.raw(store.get())
@@ -80,6 +81,7 @@
   </header>
 
   {#if s.mode === 'map'}
+    {#if $crowded < 0.12}<Routes {meta} {ends} choose={(country) => store.set({ country })} />{/if}
     <section class="about" aria-live="polite">
       <Name text={name} />
       {#if pointed}

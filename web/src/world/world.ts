@@ -11,6 +11,7 @@ import { itemAt, Picker } from '../view/pick'
 import { Spring } from '../view/spring'
 import { apart, Pilot } from '../view/view'
 import { Country, createPaints, lay, type Goods } from './country'
+import { Flows, routes, type Busy } from './flows'
 import { direction as placeOf, globeTurn, R, RAISED_ALTITUDE, wave } from './globe'
 import { Ground, type Orders, type People } from './ground'
 import { loadDetail, loadShapes, type Shapes } from './models'
@@ -50,6 +51,12 @@ interface Live { rig: Country; rise: Spring; leaving: boolean; xy: Float32Array 
 
 export type Hit = { kind: 'item'; country: number; group: number } | { kind: 'land'; country: number | null; status: number }
 
+/** Where a route ends on the screen, in pixels, and which way it leads there. */
+export interface End { who: number; share: number; x: number; y: number; out: [number, number] }
+
+/** Ends of all routes, and the places on the screen that the goods take up; `radius` of one item, pixels. */
+export interface Ends { list: End[]; busy: Busy; radius: number }
+
 const nextFrame = () => new Promise((r) => requestAnimationFrame(r))
 
 export class World {
@@ -60,6 +67,9 @@ export class World {
   opening = 0
   private readonly paints = createPaints()
   private readonly rigs: Country[]
+  private readonly flows: Flows
+  /** ends of the routes while the view is at rest, otherwise null; a new object whenever they have changed */
+  ends: Ends | null = null
   private live: Live[] = []
   private readonly globe = new Group()
   private readonly tile = prism(-1, 0, '#b9b3a4', 0, 0.85)
@@ -85,7 +95,8 @@ export class World {
     this.pilot = new Pilot({ lon: at.lon, lat: at.lat, u: 1, zoom: 1 })
     this.rigs = [0, 1].map(() => new Country(kit.shapes.country, this.tile, this.paints))
     this.globe.matrixAutoUpdate = false
-    this.globe.add(...this.rigs.map((r) => r.object))
+    this.flows = new Flows(kit.shapes.country, matchMedia('(prefers-reduced-motion: reduce)').matches)
+    this.globe.add(...this.rigs.map((r) => r.object), this.flows.object)
     this.settlePlanet()
     stage.scene.add(this.globe)
     this.atmosphere()
@@ -114,7 +125,10 @@ export class World {
     this.telling = false
     if (atOnce) this.lifted.set(1)
     else this.lifted.to(1, 1.2)
-    const [comp, xy] = await Promise.all([library.comp(state.direction, state.year), target === null ? null : library.slots(state.country!)])
+    this.flows.show(null)
+    const [comp, xy, partners] = await Promise.all([
+      library.comp(state.direction, state.year), target === null ? null : library.slots(state.country!), target === null ? null : library.partners(state.country!),
+    ])
     if (ticket !== this.ticket) return
     if (state.direction !== this.trade.direction || state.year !== this.trade.year) {
       const next = trade(this.kit, this.ground, comp, state.direction, state.year)
@@ -127,6 +141,13 @@ export class World {
       for (const l of this.live) l.rig.change(this.goods(l.rig.country, l.xy), this.now, hurried ? HURRIED : LONGEST_DELAY)
     }
     this.choose(target, xy, atOnce)
+    const mine = this.live.find((l) => l.rig.country === target)
+    if (mine && partners) {
+      const { meta } = this.kit
+      const slot = meta.countries[target!]!.slot!
+      const all = routes(partners.of(state.direction, state.year), meta)
+      this.flows.show({ country: mine.rig, box: slot.box, at: slot, all, direction: state.direction, tall: this.camera.aspect < 1 })
+    }
     this.dirty = true
   }
 
@@ -145,6 +166,7 @@ export class World {
     const shape = await loadDetail(meta.groups[top]!.id) // the shot opens on this one
     if (ticket !== this.ticket) return
     const rig = this.rigs[0]!
+    this.flows.show(null)
     this.live = [{ rig, xy, rise: new Spring(1), leaving: false }]
     rig.take({ country: this.home, slot: meta.countries[this.home]!.slot!, xy }, this.goods(this.home, xy))
     rig.refine(top, shape)
@@ -170,6 +192,7 @@ export class World {
   /** The window has changed its shape. */
   resized(): void {
     this.dirty = true
+    this.ends = null
     if (this.target !== null && !this.telling && this.pilot.resting) this.pilot.set({ zoom: this.closeness(this.target) })
   }
 
@@ -195,10 +218,19 @@ export class World {
     this.live = this.live.filter((l) => !l.leaving || l.rise.value < LANDED)
     if (this.live.length < before) moving = true
     if (this.planet.step(now)) moving = true
+    const up = this.live.find((l) => l.rig.country === this.target)
+    if (this.flows.step(dt, !!up && up.rise.value < UP + 0.01 && !up.rig.busy(now))) moving = true
     if (!moving && !this.dirty) return false
     this.dirty = false
     this.place(dt)
+    if (!this.flows.open || !this.pilot.resting || !this.lifted.resting) this.ends = null
+    else this.ends ??= this.project()
     return true
+  }
+
+  /** The reader is here: what has stopped to save the battery goes on. */
+  wake(): void {
+    this.flows.wake()
   }
 
   /** Pixels of a drag turn into degrees, so the ground stays under the finger. */
@@ -285,11 +317,32 @@ export class World {
     this.stage.scene.remove(this.globe)
     this.planet.dispose()
     this.rigs.forEach((r) => r.dispose())
+    this.flows.dispose()
     this.paints.coarse.dispose()
     this.paints.fine.dispose()
   }
 
   // ---- inside
+
+  private project(): Ends {
+    const { matrixWorld } = this.flows.object
+    const onScreen = (p: Vector3) => {
+      const v = p.clone().applyMatrix4(matrixWorld).project(this.camera)
+      return [((v.x + 1) / 2) * innerWidth, ((1 - v.y) / 2) * innerHeight] as const
+    }
+    this.camera.updateMatrixWorld()
+    const [cx, cy] = onScreen(new Vector3(0, R + RAISED_ALTITUDE, 0))
+    const rig = this.live.find((l) => l.rig.country === this.target)?.rig
+    const land = (rig?.items ?? []).map((it) => it.raised.clone().setY(R + RAISED_ALTITUDE))
+    const [ax] = onScreen(new Vector3(rig?.itemRadius ?? 0, R + RAISED_ALTITUDE, 0))
+    const list = this.flows.ends.map(({ who, share, place }) => {
+      const [x, y] = onScreen(place)
+      const far = Math.hypot(x - cx, y - cy) || 1
+      return { who, share, x, y, out: [(x - cx) / far, (y - cy) / far] as [number, number] }
+    })
+    const flat = (points: Vector3[]) => Float32Array.from(points.flatMap((p) => [...onScreen(p)]))
+    return { list, busy: { land: flat(land), threads: flat(this.flows.threads) }, radius: Math.abs(ax - cx) }
+  }
 
   private closeness(country: number): number {
     return closeUp(this.kit.meta.countries[country]!.slot!.box, this.camera.aspect)
@@ -380,8 +433,10 @@ export class World {
     const s = cameraAt(u, this.camera.aspect, { hero: this.hero }, zoom)
     // Beside a raised country stand its name and numbers, below it the years.
     const room = this.lifted.value * (1 - Math.min(1, Math.max(0, (u - 0.5) / 0.35)))
-    if (this.camera.aspect > 1) s.shift[0] += 0.055 * room
-    s.shift[1] -= 0.045 * room
+    if (this.camera.aspect > 1) {
+      s.shift[0] += 0.055 * room
+      s.shift[1] -= 0.035 * room
+    }
     return s
   }
 

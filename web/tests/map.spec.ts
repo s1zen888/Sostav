@@ -7,6 +7,7 @@ interface Hook {
     world: {
       pilot: { resting: boolean; view: { lon: number; lat: number; u: number; zoom: number } }
       live: { rig: { country: number; busy(now: number): boolean }; leaving: boolean; rise: { value: number; resting: boolean } }[]
+      flows: { next: unknown; level: { resting: boolean } }
       camera: { position: { toArray(): number[] } }
       globe: { matrix: { elements: number[] } }
     }
@@ -22,7 +23,7 @@ async function open(page: Page, query: string): Promise<void> {
 const rest = (page: Page) =>
   page.waitForFunction(() => {
     const { world } = window.sostav
-    return world.pilot.resting && world.live.every((l) => l.rise.resting && !l.leaving)
+    return world.pilot.resting && !world.flows.next && world.flows.level.resting && world.live.every((l) => l.rise.resting && !l.leaving)
   }, undefined, { timeout: 8000 })
 
 test('forty countries later the memory is the same', async ({ page }) => {
@@ -77,6 +78,7 @@ test('choosing another country in flight does not jump', async ({ page }) => {
 })
 
 test('years pulled back and forth end in the same picture', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' }) // the goods on their way stand still
   await open(page, 'c=VNM')
   await page.addStyleTag({ content: '#ui{display:none}' }) // the picture is the scene, the words have tests of their own
   const still = async () => {

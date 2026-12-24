@@ -35,7 +35,7 @@ export function closeUp([wide, tall]: readonly [number, number], aspect: number)
   if (aspect < 1.2) return 1
   // Shares of a 16:9 screen that a country of full width and of full height takes at zoom 1.
   const [w, h] = [(0.52 * 16) / 9 / aspect, 0.86]
-  return Math.min(1.35, Math.max(0.85, Math.min(0.56 / (w * wide), 0.76 / (h * tall))))
+  return Math.min(1.35, Math.max(0.85, Math.min(0.53 / (w * wide), 0.66 / (h * tall))))
 }
 
 /** `zoom` brings the camera closer to the ground: 1 = as in the flight. */
