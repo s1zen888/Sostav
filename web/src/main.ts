@@ -27,7 +27,7 @@ function say(text: string): void {
 
 const part = (u: number, from: number, to: number) => ease(Math.min(1, Math.max(0, (u - from) / (to - from))))
 
-function writeStory(world: World, meta: Meta): (u: number) => void {
+function writeStory(world: World, meta: Meta, onward: () => void): (u: number) => void {
   const line = (...rows: string[]) => rows.map((r) => `<span class="line"><span>${r}</span></span>`).join('')
   const country = meta.countries[world.home]!
   const { opening: count } = world
@@ -35,16 +35,22 @@ function writeStory(world: World, meta: Meta): (u: number) => void {
   story.innerHTML = `<div class="scene">
     <p class="caption">${line(`${country.ru} продаёт миру`, `одну нефть. Почти: ${count} из 1000.`)}
       <small class="line"><span>Одна сота — тысячная часть экспорта, ${year} год</span></small></p>
-    <h1 class="title">${line('Из чего', 'сделаны', 'страны')}</h1>
+    <p class="title">${line('Из чего', 'сделаны', 'страны')}</p>
+    <p class="onward line"><span><button>Поверните планету или выберите страну</button></span></p>
     <p class="sources">Данные: <a href="https://www.cepii.fr/CEPII/en/bdd_modele/bdd_modele_item.asp?id=37">CEPII, BACI</a>, редакция HS92, ${year} год (<a href="https://github.com/etalab/licence-ouverte/blob/master/open-licence.md">Etalab 2.0</a>). Население: ООН, <a href="https://population.un.org/wpp/">World Population Prospects 2024</a> (<a href="https://creativecommons.org/licenses/by/3.0/igo/">CC BY 3.0 IGO</a>). Границы: Natural Earth.</p>
   </div>`
   const caption = [...story.querySelectorAll<HTMLElement>('.caption .line > span')]
   const title = [...story.querySelectorAll<HTMLElement>('.title .line > span')]
   const sources = story.querySelector<HTMLElement>('.sources')!
+  const way = story.querySelector<HTMLElement>('.onward')!
+  way.querySelector('button')!.addEventListener('click', onward)
   return (u) => {
     const shown = part(u, 0.93, 0.99)
     sources.style.opacity = String(shown)
-    sources.inert = shown < 1
+    sources.inert = way.inert = shown < 1
+    way.style.setProperty('--in', String(part(u, 0.92, 0.985)))
+    root.toggleAttribute('data-end', shown === 1)
+    root.style.setProperty('--dusk', String(1 - part(u, 0.36, 0.5)))
     caption.forEach((el, k) => {
       el.style.setProperty('--in', String(part(u, 0.4 + k * 0.012, 0.46 + k * 0.012)))
       el.style.setProperty('--out', String(part(u, 0.53 + k * 0.01, 0.58 + k * 0.01)))
@@ -98,31 +104,36 @@ async function boot(life: AbortController): Promise<void> {
   known.catch(() => (known = null))
   const { meta, store, library } = await known
   alive()
-  camera.aspect = innerWidth / innerHeight
-  const world = await World.load(renderer, stage, camera, meta, library, store.get(), LOOKS[governor.level]!.grid)
+  camera.aspect = holder.offsetWidth / holder.offsetHeight
+  const first = store.get()
+  const world = await World.load(renderer, stage, camera, meta, library, first, LOOKS[governor.level]!.grid)
   alive()
-  let mode = store.get().mode
+  let { mode } = first
   root.dataset.mode = mode
-  let write = mode === 'story' ? writeStory(world, meta) : null
+  const onward = () => store.set({ mode: 'map' })
+  let write = mode === 'story' ? writeStory(world, meta, onward) : null
 
   let stale = true
   const fit = () => {
     stale = true
     renderer.setPixelRatio(Math.min(devicePixelRatio, LOOKS[governor.level]!.pixels))
-    renderer.setSize(innerWidth, innerHeight, false)
-    camera.aspect = innerWidth / innerHeight
+    world.size = [holder.offsetWidth, holder.offsetHeight]
+    renderer.setSize(...world.size, false)
+    camera.aspect = world.size[0] / world.size[1]
   }
   // The length of the page changes with the window, so the place in the story is kept as a share of it.
-  const read = () => scrollY / Math.max(1, story.offsetHeight - innerHeight)
+  const read = () => Math.min(1, scrollY / Math.max(1, story.offsetHeight - holder.offsetHeight))
   let goal = still ?? read()
   let u = goal
   fit()
   addEventListener('scroll', () => { if (still === null) goal = read() }, { passive: true, signal: life.signal })
   addEventListener('resize', () => {
+    // The bar of a phone browser changes the visible height, but not the size of the stage.
+    if (holder.offsetWidth === world.size[0] && holder.offsetHeight === world.size[1]) return
     const at = goal
     fit()
     world.resized()
-    if (still === null) scrollTo(0, at * (story.offsetHeight - innerHeight))
+    if (still === null && mode === 'story') scrollTo(0, at * (story.offsetHeight - holder.offsetHeight))
     goal = at
   }, { signal: life.signal })
 
@@ -203,16 +214,23 @@ async function boot(life: AbortController): Promise<void> {
       await world.show(now, false, hurried)
       return
     }
-    await world.openStory()
-    if (life.signal.aborted || store.get().mode === 'map') return
+    // Between the map and the first picture of the story lies half a planet, so this is a cut through the colour of the water.
+    root.dataset.cut = ''
+    await new Promise((r) => setTimeout(r, 260))
+    const back = () => life.signal.aborted || store.get().mode === 'map'
+    if (!back()) await world.openStory()
+    delete root.dataset.cut
+    if (back()) return
     mode = 'story'
     root.dataset.mode = mode
-    write ??= writeStory(world, meta)
+    write ??= writeStory(world, meta, onward)
+    scrollTo(0, 0)
     goal = u = read()
     show(u)
   }
   life.signal.addEventListener('abort', store.subscribe((_, was) => void turn(was).catch(() => {})))
   for (const sign of ['pointermove', 'pointerdown', 'wheel', 'keydown'] as const) addEventListener(sign, () => world.wake(), { passive: true, signal: life.signal })
+  if (store.get() !== first) void turn(first).catch(() => {}) // the reader did not wait for the scene
   let pointer: [number, number] | null = null
   let under = ''
   /** Tells the words what the pointer is on. */
@@ -226,21 +244,24 @@ async function boot(life: AbortController): Promise<void> {
     hit.set(now)
   }
   gestures(holder, {
-    drag: (dx, dy) => world.drag(dx, dy),
+    drag: (dx, dy) => {
+      if (mode === 'story' && Math.abs(dx) > Math.abs(dy)) onward() // up and down belongs to the page
+      if (mode === 'map') world.drag(dx, dy)
+    },
     release: () => world.pilot.release(),
     zoom: (factor, x, y) => world.zoom(factor, x, y),
     tap: (x, y) => {
       const at = world.hit(x, y)
-      if (at?.kind === 'land' && at.country !== null) store.set({ country: meta.countries[at.country]!.iso3 })
+      if (at?.kind === 'land' && at.country !== null) store.set({ mode: 'map', country: meta.countries[at.country]!.iso3 })
       else if (at?.kind === 'item') pointer = [x, y] // a finger has no hover
-      else if (!at) store.set({ country: null })
+      else if (!at && mode === 'map') store.set({ country: null })
       stale = true
     },
     hover: (x: number | null, y?: number) => {
       pointer = x === null ? null : [x, y!]
       stale = true
     },
-    ready: () => mode === 'map',
+    ready: (kind) => mode === 'map' || (kind === 'press' && u > 0.985),
   }, life.signal)
 
   world.refine().then(async () => {

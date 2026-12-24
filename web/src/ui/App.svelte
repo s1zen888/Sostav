@@ -73,7 +73,10 @@
 
 <div class={['ui', s.mode]} style:--crowded={$crowded}>
   <header>
-    <button class="brand" onclick={() => store.set({ ...START })}>Состав</button>
+    <button class="brand" onclick={() => (s.mode === 'story' ? scrollTo({ top: 0, behavior: 'smooth' }) : store.set({ ...START }))}>Состав</button>
+    {#if s.mode === 'story'}
+      <button class="quiet" onclick={() => store.set({ mode: 'map' })}>Сразу к карте</button>
+    {/if}
     {#if chosen !== null}
       <button class="quiet" onclick={() => store.set({ country: null })}>Вся планета</button>
     {/if}
@@ -111,6 +114,11 @@
     content: ''; position: absolute; inset: 0; opacity: var(--crowded);
     background: linear-gradient(90deg, rgb(8 74 78 / 0.94) 0 30%, transparent 56%), linear-gradient(0deg, rgb(8 74 78 / 0.94) 0 9%, transparent 24%), linear-gradient(180deg, rgb(8 74 78 / 0.9) 0 5%, transparent 15%);
   }
+  /* Over the shine of the barrels the words at the top need a darker ground. */
+  .story::before { content: ''; position: absolute; inset: 0 0 auto; height: 22vh; opacity: var(--dusk, 0); background: linear-gradient(180deg, rgb(3 12 13 / 0.86) 0 30%, transparent); }
+  /* The words of the map wait until the camera has left the barrels. */
+  .about, footer { animation: come 0.5s 0.35s both; }
+  @keyframes come { from { opacity: 0; } }
   header { position: absolute; inset: 2.6vh var(--side) auto; display: flex; gap: 2em; align-items: baseline; }
   .brand { font: 800 1.9em / 1 'Sofia Sans Extra Condensed', sans-serif; }
   .quiet { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.25em; }

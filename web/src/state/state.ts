@@ -78,7 +78,7 @@ export interface Page {
   addEventListener(type: 'popstate', f: () => void): void
 }
 
-/** Keeps the address in step with the state. A new country is a step in the history, everything else is not. */
+/** Keeps the address in step with the state. A new country and the way from the story to the map are steps in the history, everything else is not. */
 export function follow(store: Store, meta: Meta, page: Page): void {
   store.subscribe((now, was) => {
     const others = new URLSearchParams(page.location.search)
@@ -86,7 +86,7 @@ export function follow(store: Store, meta: Meta, page: Page): void {
     const query = [toQuery(now).slice(1), others.toString()].filter(Boolean).join('&')
     const next = query && `?${query}`
     if (next === page.location.search) return // the reader pressed "back": the address is already right
-    page.history[now.country !== was.country ? 'pushState' : 'replaceState'](null, '', page.location.pathname + next)
+    page.history[now.country !== was.country || now.mode !== was.mode ? 'pushState' : 'replaceState'](null, '', page.location.pathname + next)
   })
   page.addEventListener('popstate', () => store.set(fromQuery(page.location.search, meta)))
 }

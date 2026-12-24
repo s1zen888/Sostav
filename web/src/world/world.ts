@@ -70,6 +70,8 @@ export class World {
   private readonly flows: Flows
   /** ends of the routes while the view is at rest, otherwise null; a new object whenever they have changed */
   ends: Ends | null = null
+  /** width and height of the stage, pixels */
+  size: [number, number] = [innerWidth, innerHeight]
   private live: Live[] = []
   private readonly globe = new Group()
   private readonly tile = prism(-1, 0, '#b9b3a4', 0, 0.85)
@@ -242,14 +244,14 @@ export class World {
   /** Comes closer to a point of the window. */
   zoom(factor: number, x: number, y: number): void {
     const [right, down] = this.shot().shift
-    this.pilot.closer(factor, this.degrees(x - innerWidth * (0.5 + right), y - innerHeight * (0.5 + down)))
+    this.pilot.closer(factor, this.degrees(x - this.size[0] * (0.5 + right), y - this.size[1] * (0.5 + down)))
   }
 
   /** Pixels to the right and down as degrees to the east and to the north. */
   private degrees(dx: number, dy: number): [number, number] {
     const s = this.shot()
     const depth = this.target !== null ? s.focus : s.position.length() - R
-    const each = ((2 * Math.tan((s.fov * Math.PI) / 360) * depth) / innerHeight / R) * (180 / Math.PI)
+    const each = ((2 * Math.tan((s.fov * Math.PI) / 360) * depth) / this.size[1] / R) * (180 / Math.PI)
     return [(dx * each) / Math.max(0.35, Math.cos((this.pilot.view.lat * Math.PI) / 180)), -dy * each]
   }
 
@@ -257,7 +259,7 @@ export class World {
   hit(x: number, y: number): Hit | null {
     this.camera.updateMatrixWorld()
     const caster = new Raycaster()
-    caster.setFromCamera(new Vector2((x / innerWidth) * 2 - 1, 1 - (y / innerHeight) * 2), this.camera)
+    caster.setFromCamera(new Vector2((x / this.size[0]) * 2 - 1, 1 - (y / this.size[1]) * 2), this.camera)
     const ray = caster.ray.applyMatrix4(this.globe.matrix.clone().transpose())
     const up = this.live.find((l) => !l.leaving && l.rise.value < 0.6)
     if (up) {
@@ -328,7 +330,7 @@ export class World {
     const { matrixWorld } = this.flows.object
     const onScreen = (p: Vector3) => {
       const v = p.clone().applyMatrix4(matrixWorld).project(this.camera)
-      return [((v.x + 1) / 2) * innerWidth, ((1 - v.y) / 2) * innerHeight] as const
+      return [((v.x + 1) / 2) * this.size[0], ((1 - v.y) / 2) * this.size[1]] as const
     }
     this.camera.updateMatrixWorld()
     const [cx, cy] = onScreen(new Vector3(0, R + RAISED_ALTITUDE, 0))

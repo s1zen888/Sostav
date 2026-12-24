@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { compare } from './compare'
 
 interface Hook {
   sostav: {
@@ -113,4 +114,88 @@ test('a click on the land raises that country', async ({ page }) => {
   await page.goBack()
   await rest(page)
   expect(await page.evaluate(() => window.sostav.world.pilot.view.u)).toBeCloseTo(1, 2)
+})
+
+const toTheEnd = async (page: Page) => {
+  await page.evaluate(() => scrollTo(0, document.body.scrollHeight))
+  await expect.poll(async () => Number(await page.locator('html').getAttribute('data-u'))).toBe(1)
+}
+const mode = (page: Page) => page.locator('html').getAttribute('data-mode')
+
+test('the map starts exactly where the story ends', async ({ page }) => {
+  await open(page, 'q=3')
+  await toTheEnd(page)
+  await page.addStyleTag({ content: '#ui, #story, #cover { visibility: hidden !important }' })
+  const picture = async () => (await page.screenshot()).toString('base64')
+  const story = await picture()
+  await page.evaluate(() => window.sostav.store.set({ mode: 'map' }))
+  await page.evaluate(() => new Promise(requestAnimationFrame))
+  const first = await picture()
+  await page.waitForTimeout(1500)
+  const later = await picture()
+  expect(await mode(page)).toBe('map')
+  expect((await compare(page, story, first)).apart).toBeLessThan(0.005)
+  expect((await compare(page, story, later)).apart).toBeLessThan(0.005)
+})
+
+test('the map can be opened at once, even before the scene is there', async ({ page }) => {
+  let release = () => {}
+  const held = new Promise<void>((r) => (release = r))
+  await page.route('**/models/*.glb', async (route) => {
+    await held
+    await route.continue()
+  })
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Сразу к карте' }).click({ timeout: 3000 })
+  release()
+  await page.waitForSelector('html[data-ready]', { state: 'attached', timeout: 25_000 })
+  await expect.poll(() => mode(page)).toBe('map')
+  await rest(page)
+  await expect(page.getByRole('heading', { name: 'Что продают страны' })).toBeVisible()
+  expect(await page.evaluate(() => window.sostav.world.pilot.view.u)).toBe(1)
+  expect(new URL(page.url()).search).toBe('?y=2024')
+})
+
+test('a link opens its country at once, and the name of the site leads back to the beginning', async ({ page }) => {
+  await open(page, 'c=VNM&y=1995')
+  await expect(page.getByRole('heading', { name: 'Вьетнам' })).toBeVisible()
+  await expect(page.getByRole('slider', { name: 'Год' })).toHaveValue('1995')
+  expect(await page.evaluate(() => document.documentElement.scrollHeight - innerHeight)).toBeLessThanOrEqual(0)
+  await page.getByRole('button', { name: 'Состав' }).click()
+  await expect.poll(() => mode(page)).toBe('story')
+  await expect(page.locator('html')).toHaveAttribute('data-u', '0.00000')
+  expect(new URL(page.url()).search).toBe('')
+  await page.mouse.move(600, 400)
+  await page.mouse.wheel(0, 600)
+  await expect.poll(async () => Number(await page.locator('html').getAttribute('data-u'))).toBeGreaterThan(0.05)
+})
+
+test('at the end of the story a drag turns the planet, before the end it does nothing', async ({ page }) => {
+  await open(page, '')
+  const drag = async () => {
+    await page.mouse.move(800, 380)
+    await page.mouse.down()
+    await page.mouse.move(700, 390, { steps: 8 })
+    await page.mouse.up()
+  }
+  await drag()
+  expect(await mode(page)).toBe('story')
+  await toTheEnd(page)
+  const before = await page.evaluate(() => window.sostav.world.pilot.view.lon)
+  await drag()
+  expect(await mode(page)).toBe('map')
+  await rest(page)
+  expect(await page.evaluate(() => window.sostav.world.pilot.view.lon)).toBeGreaterThan(before + 5)
+})
+
+test('the page is not scrolled by the script when the bar of a phone browser comes and goes', async ({ page }) => {
+  await open(page, '')
+  const calls = await page.evaluate(async () => {
+    let n = 0
+    window.scrollTo = () => void n++
+    window.dispatchEvent(new Event('resize')) // the bar changes the visible height, not the size of the stage
+    await new Promise(requestAnimationFrame)
+    return n
+  })
+  expect(calls).toBe(0)
 })
