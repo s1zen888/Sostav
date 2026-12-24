@@ -17,19 +17,14 @@ test('every cell shows exactly one item at any moment, whatever interrupts the c
     const before = cells.map((n) => t.at(n, now))
     last = groups()
     t.retarget(last, delays(), now)
-    cells.forEach((n) => {
-      const a = t.at(n, now)
-      // At the very turning point an item has no size, so there it may be replaced unseen.
-      if (before[n]!.size > 1e-6) expect(a.group).toBe(before[n]!.group)
-      expect(Math.abs(a.size - before[n]!.size)).toBeLessThan(1e-6)
+    // At the very turning point an item has no size, so there it may be replaced unseen.
+    const jumped = cells.filter((n) => {
+      const [was, is] = [before[n]!, t.at(n, now)]
+      return (was.size > 1e-6 && is.group !== was.group) || Math.abs(is.size - was.size) > 1e-6
     })
+    expect(jumped).toEqual([])
     now += random() * 0.7
-    for (const n of cells) {
-      const { group, size } = t.at(n, now)
-      expect(group).toBeLessThan(5)
-      expect(size).toBeGreaterThanOrEqual(0)
-      expect(size).toBeLessThanOrEqual(1)
-    }
+    expect(cells.map((n) => t.at(n, now)).filter(({ group, size }) => !(group < 5 && size >= 0 && size <= 1))).toEqual([])
   }
   cells.forEach((n) => expect(t.at(n, now + 1.8)).toEqual({ group: last[n], size: 1 }))
 })
@@ -58,7 +53,7 @@ test('unchanged cells do not move', () => {
   const to = from.map((g, n) => (n % 3 ? g : (g + 1) % 5))
   const t = new Turnover(from)
   t.retarget(to, delays(), 0)
-  for (let s = 0; s < 2; s += 0.05) cells.forEach((n) => { if (n % 3) expect(t.at(n, s)).toEqual({ group: from[n], size: 1 }) })
+  for (let s = 0; s < 2; s += 0.05) expect(cells.filter((n) => n % 3 && (t.at(n, s).group !== from[n] || t.at(n, s).size !== 1))).toEqual([])
 })
 
 test('a change that is called off turns back instead of finishing', () => {
